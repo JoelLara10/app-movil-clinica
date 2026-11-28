@@ -520,7 +520,8 @@ const styles = StyleSheet.create({
   },
   previewImage: {
     width: '100%',
-    height: '100%',
+    flex: 1,
+    minHeight: 0,
   },
   downloadButton: {
     backgroundColor: '#667eea',
