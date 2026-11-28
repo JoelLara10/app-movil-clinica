@@ -1,3 +1,5 @@
+import useMedicalRequests from '../hooks/useMedicalRequests';
+import ConnectionStatus from './NursingConnectionStatus';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -15,41 +17,35 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { downloadAuthenticatedFile } from '../services/fileService';
+import { getToken } from '../services/secureStorage';
 
 const { width, height } = Dimensions.get('window');
 
-export default function ViewResultForm({ navigation, route }) {
+export default function ViewResultForm(props) {
+  return <StudyForm key={`${props.route?.params?.id_examen}:${props.route?.params?.tipo}`} {...props} />;
+}
+function StudyForm({ navigation, route }) {
   const { t } = useLanguage();
-  const { id_examen, tipo } = route.params;
+  const { id_examen, tipo = 'LABORATORIO' } = route.params || {};
   const [loading, setLoading] = useState(true);
   const [archivos, setArchivos] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [imageToken, setImageToken] = useState(null);
+  useEffect(() => { let active = true; getToken().then(token => { if (active) setImageToken(token); }); return () => { active = false; }; }, []);
 
   const baseUrl = api.defaults.baseURL?.replace('/api/v1', '');
 
-  useEffect(() => {
-    const loadFiles = async () => {
-      try {
-        setLoading(true);
-        const response = await api.get(`/exams/${id_examen}/files`, {
-          params: { type: tipo }
-        });
-        setArchivos(response.data);
-        if (response.data.length > 0) {
-          setSelectedFile(response.data[0]);
-        }
-        setError('');
-      } catch (err) {
-        console.error('Error loading files:', err);
-        setError(t('studies.couldNotLoadFiles'));
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadFiles();
-  }, [id_examen, tipo, t]);
+  const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
+  const reload = async () => {
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
+      setError(t('studies.missingExamId')); setLoading(false); return;
+    }
+    await requests.load(`/exams/${id_examen}/files?type=${tipo}`, data => { setArchivos(data); setSelectedFile(previous => data.find(file => file.nombre === previous?.nombre) || data[0] || null); }, 'array');
+    if (requests.current()) setLoading(false);
+  };
+  useEffect(() => { reload(); }, [id_examen, tipo]);
 
   const handleSelectFile = (file) => {
     setSelectedFile(file);
@@ -61,7 +57,7 @@ export default function ViewResultForm({ navigation, route }) {
     try {
       setDownloading(true);
       await downloadAuthenticatedFile(
-        selectedFile.url,
+        `/exams/${id_examen}/results/file?filename=${encodeURIComponent(selectedFile.nombre)}`,
         selectedFile.nombre,
         selectedFile.mimeType || 'application/octet-stream',
       );
@@ -86,7 +82,7 @@ export default function ViewResultForm({ navigation, route }) {
     }
 
     const ext = selectedFile.tipo;
-    const fileUrl = `${baseUrl}${selectedFile.url}`;
+    const fileUrl = `${baseUrl}/api/v1/exams/${id_examen}/results/file?filename=${encodeURIComponent(selectedFile.nombre)}`;
 
     if (ext === 'pdf') {
       return (
@@ -120,7 +116,7 @@ export default function ViewResultForm({ navigation, route }) {
       return (
         <View style={styles.imageContainer}>
           <Image
-            source={{ uri: fileUrl }}
+            source={{ uri: fileUrl, headers: { Authorization: `Bearer ${imageToken || ''}` } }}
             style={styles.previewImage}
             resizeMode="contain"
             onError={() => Alert.alert(t('studies.error'), t('studies.imageLoadError'))}
@@ -184,10 +180,11 @@ export default function ViewResultForm({ navigation, route }) {
         <Text style={styles.headerTitle}>
           <Ionicons name="eye-outline" size={20} color="#fff" /> {t('studies.viewResults')}
         </Text>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.refreshButton}>
-          <Ionicons name="close-outline" size={24} color="#fff" />
+        <TouchableOpacity onPress={reload} accessibilityLabel="Recargar" style={styles.backButton}>
+          <Ionicons name="refresh" size={24} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+      <ConnectionStatus {...requests.connection} />
 
       {/* Summary Card */}
       <View style={styles.summaryCard}>
