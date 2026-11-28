@@ -42,7 +42,7 @@ function StudyForm({ navigation, route }) {
     if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
       setError(t('studies.missingExamId')); setLoading(false); return;
     }
-    await requests.load(`/exams/${id_examen}/edit-info?type=${tipo}`, data => { if (!initialized.current) { setInfo({ paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [], observaciones: data.observaciones || '' }); setArchivosAEliminar({}); initialized.current = true; } }, value => value && typeof value.paciente === 'string' && Array.isArray(value.archivos));
+    await requests.load(`/exams/${id_examen}/edit-info?type=${tipo}`, data => { if (!initialized.current) { setInfo({ paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [], observaciones: data.observaciones || '' }); setArchivosAEliminar({}); initialized.current = true; } else { setInfo(previous => ({ ...previous, paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [] })); } }, value => value && typeof value.paciente === 'string' && Array.isArray(value.archivos));
     if (requests.current()) setLoading(false);
   };
   useEffect(() => { reload(); }, [id_examen, tipo]);
@@ -92,7 +92,6 @@ function StudyForm({ navigation, route }) {
         return [...prev, ...newFiles];
       });
     } catch (err) {
-      console.error('Error selecting files:', err);
       Alert.alert(t('studies.error'), t('studies.selectFilesError'));
     }
   };
@@ -170,11 +169,11 @@ function StudyForm({ navigation, route }) {
       await removeCache(CacheKeys.examenInfo(id_examen));
       await removeCache(CacheKeys.examenEditInfo(id_examen, tipo));
 
+      if (!requests.current()) return;
       Alert.alert(t('studies.success'), t('studies.changesSaved'), [
         { text: 'OK', onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
-      console.error('Error updating:', err);
       let msg = t('studies.updateError');
       msg = adminErrorMessage(err, msg);
       Alert.alert(t('studies.error'), msg);
