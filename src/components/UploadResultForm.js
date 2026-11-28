@@ -97,7 +97,6 @@ function StudyForm({ navigation, route }) {
       });
 
     } catch (err) {
-      console.error('Error selecting files:', err);
       Alert.alert(t('studies.error'), t('studies.selectFilesError'));
     }
   };
@@ -161,11 +160,11 @@ function StudyForm({ navigation, route }) {
       await removeCache(CacheKeys.counts);
       await removeCache(CacheKeys.examenInfo(id_examen));
 
+      if (!requests.current()) return;
       Alert.alert(t('studies.success'), t('studies.uploadSuccess'), [
         { text: 'OK', onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
-      console.error('Error uploading:', err);
       let msg = t('studies.uploadError');
       msg = adminErrorMessage(err, msg);
       Alert.alert(t('studies.error'), msg);
