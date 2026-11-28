@@ -1,9 +1,11 @@
 import useMedicalRequests from '../../hooks/useMedicalRequests';
 import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { filterStudies } from '../../utils/studySearch';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
@@ -58,6 +60,7 @@ const EstudiosScreen = ({ navigation, route }) => {
   const { lang, t } = useLanguage();
   const [selectedSection, setSelectedSection] = useState('solicitudes_lab');
   const [allItems, setAllItems] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [counts, setCounts] = useState({ laboratorio: 0, gabinete: 0, total: 0 });
   const [refreshing, setRefreshing] = useState(false);
@@ -194,10 +197,11 @@ const EstudiosScreen = ({ navigation, route }) => {
   const getPaginatedItems = () => {
     const start = (currentPage - 1) * PAGE_SIZE;
     const end = start + PAGE_SIZE;
-    return allItems.slice(start, end);
+    return filteredItems.slice(start, end);
   };
 
-  const totalPages = Math.ceil(allItems.length / PAGE_SIZE);
+  const filteredItems = filterStudies(allItems, searchTerm);
+  const totalPages = Math.ceil(filteredItems.length / PAGE_SIZE);
 
   const renderItem = ({ item }) => {
     const isPending = selectedSection.startsWith('solicitudes');
@@ -276,10 +280,10 @@ const EstudiosScreen = ({ navigation, route }) => {
       <View style={styles.emptyState}>
         <Ionicons name={isPending ? "document-text-outline" : "checkbox-outline"} size={64} color="#cbd5e0" />
         <Text style={styles.emptyText}>
-          {isPending ? t('studies.noPendingRequests') : t('studies.noResults')}
+          {searchTerm.trim() ? t('studies.noSearchResults') : isPending ? t('studies.noPendingRequests') : t('studies.noResults')}
         </Text>
         <Text style={styles.emptySubtext}>
-          {isPending ? t('studies.allRequestsCompleted') : t('studies.noResultsUploaded')}
+          {searchTerm.trim() ? t('studies.tryAnotherSearch') : isPending ? t('studies.allRequestsCompleted') : t('studies.noResultsUploaded')}
         </Text>
       </View>
     );
@@ -345,6 +349,16 @@ const EstudiosScreen = ({ navigation, route }) => {
       </View>
 
       <View style={styles.listArea}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#cbd5e0', borderRadius: 12, backgroundColor: '#fff' }}>
+          <Ionicons name="search-outline" size={20} color="#667eea" />
+          <TextInput style={{ flex: 1, color: '#2d3748', minHeight: 36 }} value={searchTerm}
+            placeholder={t('studies.searchStudies')} accessibilityLabel={t('studies.searchStudies')}
+            autoCapitalize="none" autoCorrect={false}
+            onChangeText={value => { setSearchTerm(value); setCurrentPage(1); }} />
+          {!!searchTerm && <TouchableOpacity accessibilityLabel={t('studies.clearSearch')} onPress={() => { setSearchTerm(''); setCurrentPage(1); }}>
+            <Ionicons name="close-circle-outline" size={24} color="#667eea" />
+          </TouchableOpacity>}
+        </View>
         {error ? (
           <View style={styles.emptyState}>
             <Ionicons name="alert-circle-outline" size={64} color="#e53e3e" />

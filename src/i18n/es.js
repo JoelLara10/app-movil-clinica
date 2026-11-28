@@ -572,6 +572,8 @@ const es = {
 
   // Common
   studies: {
+    noSearchResults: 'No se encontraron estudios', tryAnotherSearch: 'Prueba con otro nombre, estudio o folio.',
+    searchStudies: 'Buscar paciente, estudio o folio', clearSearch: 'Limpiar búsqueda',
     module: 'Módulo de Estudios', management: 'Gestión de estudios',
     labRequests: 'Solicitudes de laboratorio', imagingRequests: 'Solicitudes de gabinete',
     labResults: 'Resultados de laboratorio', imagingResults: 'Resultados de gabinete',
