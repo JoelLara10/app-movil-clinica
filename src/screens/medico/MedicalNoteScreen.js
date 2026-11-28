@@ -51,7 +51,7 @@ const MedicalNoteScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/appointments/${id_atencion}/medical-notes`, data => { setHistory(data); }, 'array');
+    await load(`/appointments/${id_atencion}/medical-notes`, data => { setHistory(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -179,6 +179,8 @@ const MedicalNoteScreen = ({ navigation, route }) => {
       </View>
     </View>
   );
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

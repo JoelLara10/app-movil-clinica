@@ -55,7 +55,7 @@ const VitalSignsScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/appointments/${id_atencion}/vital-signs`, data => { setHistory(data); }, 'array');
+    await load(`/appointments/${id_atencion}/vital-signs`, data => { setHistory(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -171,6 +171,8 @@ const VitalSignsScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

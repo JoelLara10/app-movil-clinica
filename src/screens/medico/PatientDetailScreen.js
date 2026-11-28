@@ -48,7 +48,7 @@ const PatientDetailScreen = ({ navigation, route }) => {
 
   const loadPatientData = async () => {
     setLoading(true);
-    await load(`/paciente/${id_atencion}/${Id_exp}`, setPatient, 'object');
+    await load(`/paciente/${id_atencion}/${Id_exp}`, data => { setPatient(data); setLoading(false); }, 'object');
     if (current()) setLoading(false);
   };
 
@@ -118,6 +118,8 @@ const PatientDetailScreen = ({ navigation, route }) => {
   const familiarData = patient?.familiar || {};
   const medicosData = patient?.medicos || [];
   const camaData = patient?.cama || { num_cama: t('common.notAssigned'), tipo: "" };
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

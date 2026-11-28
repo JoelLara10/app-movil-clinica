@@ -63,7 +63,7 @@ const HistoriaClinicaScreen = ({ navigation, route }) => {
       setLoadingData(false);
       return;
     }
-    await load(`/historia-clinica/${id_atencion}/${Id_exp}`, data => { if (!dirty.current) setFormData(current => ({...current, ...data, ...Object.fromEntries(['sintomatologia','heredo','nopat'].map(key => [key, Array.isArray(data[key]) ? data[key] : (data[key] || '').split(',').filter(Boolean)]))})); }, 'object');
+    await load(`/historia-clinica/${id_atencion}/${Id_exp}`, data => { if (!dirty.current) setFormData(current => ({...current, ...data, ...Object.fromEntries(['sintomatologia','heredo','nopat'].map(key => [key, Array.isArray(data[key]) ? data[key] : (data[key] || '').split(',').filter(Boolean)]))})); setLoadingData(false); }, 'object');
     if (current()) setLoadingData(false);
   };
 
@@ -166,6 +166,8 @@ const HistoriaClinicaScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

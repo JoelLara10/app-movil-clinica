@@ -1,5 +1,5 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
 import NursingConnectionStatus from '../../components/NursingConnectionStatus';
-import { adminErrorMessage } from '../../services/adminFeedback';
 import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaFluidBalanceScreen.js
 import React, { useState, useEffect, useRef } from 'react';
@@ -17,7 +17,6 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
-import CacheService from '../../services/cacheService';
 import Pagination from '../../components/Pagination';
 import moment from 'moment';
 import { useLanguage } from '../../context/LanguageContext';
@@ -27,8 +26,6 @@ const {
   normalizeFluidBalanceRecord,
 } = require('../../utils/clinicalSecurity');
 
-const CACHE_KEY_PREFIX = 'enfermeria_fluid_balance_';
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
@@ -38,11 +35,10 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
   const sending = useRef(false);
   const currentAttention = useRef(id_atencion);
   currentAttention.current = id_atencion;
-  const [historyError, setHistoryError] = useState('');
-  const [historySource, setHistorySource] = useState('loading');
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     ingresos_orales: '',
@@ -59,47 +55,19 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
     loadFluidBalanceHistory(true);
   }, [id_atencion, Id_exp]);
 
-  const loadFluidBalanceHistory = async (forceRefresh = false) => {
+  const loadFluidBalanceHistory = async () => {
     const contextError = nursingContextError(id_atencion, Id_exp);
-    if (contextError) { setHistorySource('error'); setHistoryError(contextError); setLoadingHistory(false); return; }
-    try {
-      setLoadingHistory(true);
-      setHistoryError('');
-      setHistorySource('loading');
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          setHistory(cachedData);
-          setHistorySource('cache');
-          setLoadingHistory(false);
-          return;
-        }
-      }
-      const response = await api.get(`/appointments/${id_atencion}/fluid-balance`);
-      if (currentAttention.current !== id_atencion) return;
-      if (!Array.isArray(response.data)) throw new Error('invalid_response');
-      
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      setHistory(response.data || []);
-      setHistorySource('remote');
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      if (currentAttention.current !== id_atencion) return;
-      setHistoryError(adminErrorMessage(error));
-      setHistorySource('error');
-      if ([401, 403].includes(error?.response?.status)) setHistory([]);
-      
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-      const cachedData = await CacheService.get(cacheKey);
-      if (cachedData && ![401, 403].includes(error?.response?.status)) {
-        setHistory(cachedData);
-        setHistorySource('cache');
-      }
-    } finally {
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/fluid-balance`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const handleSubmit = async () => {
@@ -169,7 +137,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
             </Text>
           </View>
         </View>
-        
+
         <View style={styles.historyContent}>
           <View style={styles.historyRow}>
             <View style={styles.historyHalf}>
@@ -181,7 +149,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyValue}>{balance.ingresos_iv || 0} ml</Text>
             </View>
           </View>
-          
+
           <View style={styles.historyRow}>
             <View style={styles.historyHalf}>
               <Text style={styles.historyLabel}>{t('enfermeria.urine')}:</Text>
@@ -192,7 +160,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyValue}>{balance.egresos_drenajes || 0} ml</Text>
             </View>
           </View>
-          
+
           <View style={[styles.historyRow, styles.historyTotalRow]}>
             <View style={styles.historyHalf}>
               <Text style={styles.historyTotalLabel}>{t('enfermeria.totalIntake')}:</Text>
@@ -203,7 +171,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyTotalValue}>{totalEgresos} ml</Text>
             </View>
           </View>
-          
+
           <View style={styles.historyBalanceRow}>
             <Text style={styles.historyBalanceLabel}>{t('enfermeria.netBalance')}:</Text>
             <Text style={[
@@ -238,6 +206,8 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
       setCurrentHistoryPage(validTotalPages);
     }
   }, [currentHistoryPage, totalHistoryPages]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container}>
@@ -283,11 +253,11 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
       </View>
 
       {/* Tarjeta principal - Nuevo balance */}
-      <NursingConnectionStatus status={historySource} message={historyError} />
+      <NursingConnectionStatus {...requests.connection} />
 
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#4299e1', '#3182ce']} 
+        <LinearGradient
+          colors={['#4299e1', '#3182ce']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -400,13 +370,13 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
 
       {/* Historial de Balances */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#4299e1', '#3182ce']} 
+          <LinearGradient
+            colors={['#4299e1', '#3182ce']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -417,10 +387,10 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>
@@ -603,17 +573,17 @@ const styles = StyleSheet.create({
   historyHalf: { flex: 1 },
   historyLabel: { fontSize: 12, color: '#718096' },
   historyValue: { fontSize: 12, fontWeight: '600', color: '#2d3748' },
-  historyTotalRow: { 
-    borderTopWidth: 1, 
-    borderTopColor: '#e2e8f0', 
+  historyTotalRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
     paddingTop: 8,
     marginTop: 4,
   },
   historyTotalLabel: { fontSize: 12, fontWeight: '700', color: '#4a5568' },
   historyTotalValue: { fontSize: 13, fontWeight: '700', color: '#2d3748' },
-  historyBalanceRow: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
+  historyBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#f0f4f8',
     padding: 8,

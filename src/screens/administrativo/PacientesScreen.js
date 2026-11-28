@@ -1,3 +1,4 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -164,6 +165,7 @@ const formatDate = (value) => {
 const PacientesScreen = ({ navigation }) => {
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [groups, setGroups] = useState(patientGroupsFallback);
   const [summary, setSummary] = useState({ activos: 0, expedientes: 0, altas: 0 });
@@ -200,11 +202,6 @@ const PacientesScreen = ({ navigation }) => {
       applyPatientsResponse(cachedData.data, requestedPage);
       setLastUpdated(cachedData.timestamp);
       setLoadingInitial(false);
-
-      if (!forceRefresh && cachedData.isFresh) {
-        setRefreshing(false);
-        return;
-      }
     }
 
     try {
@@ -225,6 +222,7 @@ const PacientesScreen = ({ navigation }) => {
       applyPatientsResponse(response, requestedPage);
       setLastUpdated(savedCache.timestamp);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       if (currentRequestId !== requestIdRef.current) {
         return;
       }
@@ -636,6 +634,8 @@ const PacientesScreen = ({ navigation }) => {
       </Text>
     </View>
   ) : null;
+
+  if (accessDenied) return <NursingConnectionStatus status="error" message={apiNotice} />;
 
   return (
     <FlatList

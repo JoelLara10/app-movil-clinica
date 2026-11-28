@@ -1,3 +1,4 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
 import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import { nursingContextError } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaNoteScreen.js
@@ -34,6 +35,7 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
   const sending = useRef(false);
   const generation = useRef(0);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     nota_enfermeria: '',
@@ -51,28 +53,18 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
   }, [id_atencion]);
 
   const loadNursingNotesHistory = async () => {
-    const requestGeneration = generation.current;
     const contextError = nursingContextError(id_atencion, Id_exp);
-    if (contextError) { setHistoryError(contextError); setLoadingHistory(false); return null; }
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
     setLoadingHistory(true);
-    setHistoryError(null);
-    try {
-      const response = await api.get(`/appointments/${id_atencion}/nursing-notes`);
-      if (!Array.isArray(response.data)) throw new Error('invalid_response');
-      if (requestGeneration !== generation.current) return null;
-      setHistory(response.data);
-      setCurrentHistoryPage(1);
-      setLastSync(new Date());
-      return response.data;
-    } catch (error) {
-      if (requestGeneration === generation.current) {
-        if ([401, 403].includes(error.response?.status)) setHistory([]);
-        setHistoryError(t(`noteSync.${nursingSyncError(error)}`));
-      }
-      return null;
-    } finally {
-      if (requestGeneration === generation.current) setLoadingHistory(false);
+    const url = `/appointments/${id_atencion}/nursing-notes`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
+      setLoadingHistory(false);
+      if (requests.sourceFor(url) === 'remote') setLastSync(new Date());
     }
+    return records;
   };
 
   const handleSubmit = async () => {
@@ -124,7 +116,7 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
           </Text>
         </View>
       </View>
-      
+
       <View style={styles.historyContent}>
         <Text style={styles.historyNoteLabel}>{t('common.observations')}:</Text>
         <Text style={styles.historyNoteText}>{item.nota || t('common.notSpecified')}</Text>
@@ -144,6 +136,8 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
       setCurrentHistoryPage(validTotalPages);
     }
   }, [currentHistoryPage, totalHistoryPages]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container}>
@@ -187,7 +181,7 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      <NursingConnectionStatus status={historyError ? (history.length ? 'cache' : 'error') : lastSync ? 'remote' : 'loading'} message={historyError} />
+      <NursingConnectionStatus {...requests.connection} />
 
       <View style={{ paddingHorizontal: 20, paddingVertical: 10 }}>
         <Text>{lastSync ? `${t('noteSync.lastSync')} ${lastSync.toLocaleTimeString()}` : t('noteSync.notSynced')}</Text>
@@ -196,8 +190,8 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
       </View>
       {/* Tarjeta principal - Nueva nota */}
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#4299e1', '#3182ce']} 
+        <LinearGradient
+          colors={['#4299e1', '#3182ce']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -249,13 +243,13 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
 
       {/* Historial de Notas de Enfermería */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#4299e1', '#3182ce']} 
+          <LinearGradient
+            colors={['#4299e1', '#3182ce']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -266,10 +260,10 @@ const EnfermeriaNoteScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>

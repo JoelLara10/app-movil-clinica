@@ -52,7 +52,7 @@ const MedicoScreen = ({ navigation }) => {
 
   const loadPatients = async () => {
     setLoading(true);
-    await load('/medico', data => { if (!['beds_consulta','beds_preparacion','beds_recuperacion'].every(key => Array.isArray(data[key]))) throw new Error('Invalid response'); setConsulta(data.beds_consulta); setUrgencias(data.beds_preparacion); setHospitalizados(data.beds_recuperacion); }, 'object');
+    await load('/medico', data => { if (!['beds_consulta','beds_preparacion','beds_recuperacion'].every(key => Array.isArray(data[key]))) throw new Error('Invalid response'); setConsulta(data.beds_consulta); setUrgencias(data.beds_preparacion); setHospitalizados(data.beds_recuperacion); setLoading(false); }, 'object');
     if (current()) setLoading(false);
   };
 
@@ -187,6 +187,8 @@ const MedicoScreen = ({ navigation }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView
