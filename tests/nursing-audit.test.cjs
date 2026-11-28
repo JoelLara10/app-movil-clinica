@@ -53,6 +53,7 @@ function render(file, draft, api) {
     'expo-linear-gradient': { LinearGradient: 'Gradient' }, '@expo/vector-icons': { Ionicons: 'Icon' },
     '../../context/LanguageContext': { useLanguage: () => ({ lang: 'es', t: key => key }) },
     '../../services/api': { __esModule: true, default: api },
+    '../../hooks/useMedicalRequests': { __esModule: true, default: () => ({ connection: {status:'remote'}, current: () => true, fail() {}, sourceFor: () => 'remote', load: async (url, apply) => { try { const response = await api.get(url); apply(response.data); return response.data; } catch { return null; } } }) },
     '../../services/cacheService': { __esModule: true, default: { get: async () => null, set: async () => {} } },
     '../../components/Pagination': { __esModule: true, default: 'Pagination' },
     '../../components/NursingConnectionStatus': { __esModule: true, default: 'NursingConnectionStatus' },
@@ -128,6 +129,7 @@ test('detalle móvil descarta una respuesta pendiente del paciente anterior', as
     '../../context/PatientContext': { usePatient: () => ({ setSelectedPatient() {} }) },
     '../../services/api': { __esModule: true, default: { get: route => new Promise(resolve => { resolvers[route] = resolve; }) } },
     '../../services/cacheService': { __esModule: true, default: { get: async () => null, set: async () => {} } },
+    '../../components/NursingConnectionStatus': { __esModule: true, default: 'NursingConnectionStatus' },
     '../../services/adminFeedback': feedback, '../../utils/nursingValidation': validation,
     moment: { __esModule: true, default: moment }, 'moment/locale/es': {},
   }).default;

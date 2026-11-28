@@ -38,11 +38,12 @@ function StudyForm({ navigation, route }) {
   // ============================================================
   const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
   const initialized = useRef(false);
+  const dirty = useRef(false);
   const reload = async () => {
     if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
       setError(t('studies.missingExamId')); setLoading(false); return;
     }
-    await requests.load(`/exams/${id_examen}/edit-info?type=${tipo}`, data => { if (!initialized.current) { setInfo({ paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [], observaciones: data.observaciones || '' }); setArchivosAEliminar({}); initialized.current = true; } else { setInfo(previous => ({ ...previous, paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [] })); } }, value => value && typeof value.paciente === 'string' && Array.isArray(value.archivos));
+    await requests.load(`/exams/${id_examen}/edit-info?type=${tipo}`, data => { setLoading(false); if (!initialized.current) { setInfo({ paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [], observaciones: data.observaciones || '' }); setArchivosAEliminar({}); initialized.current = true; } else { setInfo(previous => ({ ...previous, observaciones: dirty.current ? previous.observaciones : data.observaciones || '', paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [] })); } }, value => value && typeof value.paciente === 'string' && Array.isArray(value.archivos));
     if (requests.current()) setLoading(false);
   };
   useEffect(() => { reload(); }, [id_examen, tipo]);
@@ -207,6 +208,8 @@ function StudyForm({ navigation, route }) {
     );
   }
 
+  if (requests.connection.denied) return <ConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       <LinearGradient colors={['#667eea', '#764ba2']} style={styles.header}>
@@ -304,7 +307,7 @@ function StudyForm({ navigation, route }) {
           placeholder={t('studies.observationsPlaceholder')}
           placeholderTextColor="#a0aec0"
           value={info.observaciones}
-          onChangeText={(text) => setInfo({ ...info, observaciones: text })}
+          onChangeText={(text) => { dirty.current = true; setInfo({ ...info, observaciones: text }); }}
         />
       </View>
 

@@ -52,7 +52,7 @@ const PrescriptionScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/appointments/${id_atencion}/prescriptions`, data => { setPrescriptions(data); }, 'array');
+    await load(`/appointments/${id_atencion}/prescriptions`, data => { setPrescriptions(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -192,6 +192,8 @@ const PrescriptionScreen = ({ navigation, route }) => {
       </View>
     </View>
   );
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

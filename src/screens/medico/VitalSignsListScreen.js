@@ -36,7 +36,12 @@ const VitalSignsListScreen = ({ navigation, route }) => {
 
   const loadData = async () => {
     setLoading(true);
-    await Promise.all([load(`/paciente/${id_atencion}/${Id_exp}`, data => setPaciente(data.paciente), 'object'), load(`/appointments/${id_atencion}/vital-signs`, setSignos)]);
+    const resources = [[`/paciente/${id_atencion}/${Id_exp}`, data => setPaciente(data.paciente), 'object'], [`/appointments/${id_atencion}/vital-signs`, setSignos, 'array']];
+    const available = new Set();
+    await Promise.all(resources.map(([url, apply, shape]) => load(url, data => {
+      apply(data); available.add(url);
+      if (available.size === resources.length) setLoading(false);
+    }, shape)));
     if (current()) setLoading(false);
   };
 
@@ -149,6 +154,8 @@ const VitalSignsListScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView

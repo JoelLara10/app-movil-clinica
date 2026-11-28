@@ -619,6 +619,7 @@ const es = {
     fileAvailable: '{{count}} archivo disponible', filesAvailable: '{{count}} archivos disponibles'
   },
   common: {
+    cachedDataRefreshing: 'Se muestra una copia temporal mientras se actualizan los datos.',
     loading: 'Cargando...',
     error: 'Error',
     cancel: 'Cancelar',

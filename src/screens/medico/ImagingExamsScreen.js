@@ -64,7 +64,7 @@ const ImagingExamsScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/exams/requested/${id_atencion}?type=GABINETE`, data => { setRequestedExams(data); }, 'array');
+    await load(`/exams/requested/${id_atencion}?type=GABINETE`, data => { setRequestedExams(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -193,6 +193,8 @@ const ImagingExamsScreen = ({ navigation, route }) => {
       </View>
     );
   };
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

@@ -1,3 +1,4 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -31,6 +32,7 @@ const CACHE_TIME = 1000 * 60 * 5;
 const CorteCajaScreen = ({ navigation }) => {
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [selectedDate, setSelectedDate] = useState('');
 
   const [cashCut, setCashCut] = useState({
@@ -159,11 +161,6 @@ const CorteCajaScreen = ({ navigation }) => {
 
       setLastUpdated(cachedData.timestamp);
       setLoading(false);
-
-      if (!forceRefresh && cachedData.isFresh) {
-        setRefreshing(false);
-        return;
-      }
     }
 
     try {
@@ -195,6 +192,7 @@ const CorteCajaScreen = ({ navigation }) => {
       });
       setLastUpdated(savedCache.timestamp);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       if (currentRequestId !== requestIdRef.current) {
         return;
       }
@@ -350,6 +348,8 @@ const CorteCajaScreen = ({ navigation }) => {
     accountStart,
     accountStart + ITEMS_PER_PAGE
   );
+
+  if (accessDenied) return <NursingConnectionStatus status="error" message={apiNotice} />;
 
   return (
     <ScrollView

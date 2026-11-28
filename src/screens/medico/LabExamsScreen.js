@@ -65,7 +65,7 @@ const LabExamsScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/exams/requested/${id_atencion}?type=LABORATORIO`, data => { setRequestedExams(data); }, 'array');
+    await load(`/exams/requested/${id_atencion}?type=LABORATORIO`, data => { setRequestedExams(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -198,6 +198,8 @@ const LabExamsScreen = ({ navigation, route }) => {
       </View>
     );
   };
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

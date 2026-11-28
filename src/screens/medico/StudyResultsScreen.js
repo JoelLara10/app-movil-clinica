@@ -49,7 +49,12 @@ const StudyResultsScreen = ({ navigation, route }) => {
 
   const loadData = async () => {
     setLoading(true);
-    await Promise.all([load(`/paciente/${id_atencion}/${Id_exp}`, data => setPaciente(data.paciente), 'object'), load(`/exams/patient/${id_atencion}?type=LABORATORIO`, setLaboratorio), load(`/exams/patient/${id_atencion}?type=GABINETE`, setGabinete)]);
+    const resources = [[`/paciente/${id_atencion}/${Id_exp}`, data => setPaciente(data.paciente), 'object'], [`/exams/patient/${id_atencion}?type=LABORATORIO`, setLaboratorio, 'array'], [`/exams/patient/${id_atencion}?type=GABINETE`, setGabinete, 'array']];
+    const available = new Set();
+    await Promise.all(resources.map(([url, apply, shape]) => load(url, data => {
+      apply(data); available.add(url);
+      if (available.size === resources.length) setLoading(false);
+    }, shape)));
     if (current()) setLoading(false);
   };
 
@@ -359,6 +364,8 @@ const StudyResultsScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView
