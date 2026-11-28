@@ -572,6 +572,8 @@ const en = {
 
   // Common
   studies: {
+    noSearchResults: 'No matching studies', tryAnotherSearch: 'Try another patient, study or request number.',
+    searchStudies: 'Search patient, study or request number', clearSearch: 'Clear search',
     module: 'Studies Module', management: 'Study Management',
     labRequests: 'Lab Requests', imagingRequests: 'Imaging Requests',
     labResults: 'Lab Results', imagingResults: 'Imaging Results',
