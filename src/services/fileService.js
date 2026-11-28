@@ -17,7 +17,7 @@ function safeFilename(filename = 'documento.pdf') {
   return filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
 }
 
-function arrayBufferToBase64(value) {
+export function arrayBufferToBase64(value) {
   const bytes = value instanceof ArrayBuffer
     ? new Uint8Array(value)
     : ArrayBuffer.isView(value)

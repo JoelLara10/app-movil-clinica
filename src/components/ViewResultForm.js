@@ -10,16 +10,12 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Dimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import api from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { downloadAuthenticatedFile } from '../services/fileService';
-import { getToken } from '../services/secureStorage';
-
-const { width, height } = Dimensions.get('window');
+import { loadStudyImage } from '../services/studyImage';
 
 export default function ViewResultForm(props) {
   return <StudyForm key={`${props.route?.params?.id_examen}:${props.route?.params?.tipo}`} {...props} />;
@@ -32,10 +28,10 @@ function StudyForm({ navigation, route }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false);
-  const [imageToken, setImageToken] = useState(null);
-  useEffect(() => { let active = true; getToken().then(token => { if (active) setImageToken(token); }); return () => { active = false; }; }, []);
-
-  const baseUrl = api.defaults.baseURL?.replace('/api/v1', '');
+  const [imageSource, setImageSource] = useState(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState(0);
 
   const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
   const reload = async () => {
@@ -43,9 +39,20 @@ function StudyForm({ navigation, route }) {
       setError(t('studies.missingExamId')); setLoading(false); return;
     }
     await requests.load(`/exams/${id_examen}/files?type=${tipo}`, data => { setArchivos(data); setSelectedFile(previous => data.find(file => file.nombre === previous?.nombre) || data[0] || null); }, 'array');
-    if (requests.current()) setLoading(false);
+    if (requests.current()) { setLoading(false); setPreviewRevision(value => value + 1); }
   };
   useEffect(() => { reload(); }, [id_examen, tipo]);
+  useEffect(() => {
+    let active = true;
+    setImageSource(null); setImageError(false);
+    if (!['png', 'jpg', 'jpeg', 'gif'].includes(selectedFile?.tipo?.toLowerCase())) return () => { active = false; };
+    setImageLoading(true);
+    loadStudyImage(id_examen, selectedFile.nombre).then(source => {
+      if (active) setImageSource(source);
+    }).catch(() => { if (active) setImageError(true); })
+      .finally(() => { if (active) setImageLoading(false); });
+    return () => { active = false; };
+  }, [id_examen, selectedFile?.nombre, previewRevision]);
 
   const handleSelectFile = (file) => {
     setSelectedFile(file);
@@ -59,7 +66,7 @@ function StudyForm({ navigation, route }) {
       await downloadAuthenticatedFile(
         `/exams/${id_examen}/results/file?filename=${encodeURIComponent(selectedFile.nombre)}`,
         selectedFile.nombre,
-        selectedFile.mimeType || 'application/octet-stream',
+        selectedFile.mimeType || (selectedFile.tipo?.toLowerCase() === 'pdf' ? 'application/pdf' : selectedFile.tipo?.toLowerCase() === 'png' ? 'image/png' : 'image/jpeg'),
       );
     } catch (_err) {
       Alert.alert(t('studies.error'), t('studies.downloadError'));
@@ -81,8 +88,7 @@ function StudyForm({ navigation, route }) {
       );
     }
 
-    const ext = selectedFile.tipo;
-    const fileUrl = `${baseUrl}/api/v1/exams/${id_examen}/results/file?filename=${encodeURIComponent(selectedFile.nombre)}`;
+    const ext = selectedFile.tipo?.toLowerCase();
 
     if (ext === 'pdf') {
       return (
@@ -115,12 +121,17 @@ function StudyForm({ navigation, route }) {
     } else if (['png', 'jpg', 'jpeg', 'gif'].includes(ext)) {
       return (
         <View style={styles.imageContainer}>
-          <Image
-            source={{ uri: fileUrl, headers: { Authorization: `Bearer ${imageToken || ''}` } }}
+          {imageLoading && <ActivityIndicator color="#667eea" />}
+          {imageError && <Text accessibilityRole="alert" style={styles.errorText}>{t('studies.imageLoadError')}</Text>}
+          {imageSource && <Image
+            source={imageSource}
             style={styles.previewImage}
             resizeMode="contain"
-            onError={() => Alert.alert(t('studies.error'), t('studies.imageLoadError'))}
-          />
+            onError={() => setImageError(true)}
+          />}
+          <TouchableOpacity style={styles.downloadButton} onPress={handleDownload} disabled={downloading}>
+            <Text style={styles.downloadText}>{t('studies.downloadFile')}</Text>
+          </TouchableOpacity>
         </View>
       );
     } else {
@@ -509,7 +520,8 @@ const styles = StyleSheet.create({
   },
   previewImage: {
     width: '100%',
-    height: '100%',
+    flex: 1,
+    minHeight: 0,
   },
   downloadButton: {
     backgroundColor: '#667eea',
