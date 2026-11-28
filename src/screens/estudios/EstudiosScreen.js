@@ -106,6 +106,7 @@ const EstudiosScreen = ({ navigation, route }) => {
     setError('');
     await requests.load(`/exams${config.endpoint}?type=${config.type}&all=true`, data => {
       setAllItems(data.map(normalizeItem));
+      setLoading(false);
       if (!force) setCurrentPage(1);
     });
     if (requests.current()) setLoading(false);

@@ -1,3 +1,5 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 // src/screens/enfermeria/EnfermeriaScreen.js
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -17,14 +19,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import api from '../../services/api';
 import { useFocusEffect } from '@react-navigation/native';
-import CacheService from '../../services/cacheService';
 import moment from 'moment';
 import 'moment/locale/es';
 
-const CACHE_KEY_CONSULTA = 'enfermeria_consulta';
-const CACHE_KEY_URGENCIAS = 'enfermeria_urgencias';
-const CACHE_KEY_HOSPITALIZADOS = 'enfermeria_hospitalizados';
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
 
 const ITEMS_PER_PAGE = 6; // Por área
 
@@ -49,68 +46,14 @@ const EnfermeriaScreen = ({ navigation }) => {
     loadPatients(true);
   }, []));
 
-  const loadPatients = async (forceRefresh = false) => {
-    try {
-      setLoading(true);
-
-      // Intentar obtener de caché (si no es forceRefresh)
-      if (!forceRefresh) {
-        const [cachedConsulta, cachedUrgencias, cachedHospitalizados] = await Promise.all([
-          CacheService.get(CACHE_KEY_CONSULTA),
-          CacheService.get(CACHE_KEY_URGENCIAS),
-          CacheService.get(CACHE_KEY_HOSPITALIZADOS)
-        ]);
-
-        if (cachedConsulta && cachedUrgencias && cachedHospitalizados) {
-          setConsulta(cachedConsulta);
-          setUrgencias(cachedUrgencias);
-          setHospitalizados(cachedHospitalizados);
-          setLoading(false);
-          return;
-        }
-      }
-
-      // Cargar desde API
-      const response = await api.get('/medico');
-      
-      const consultaData = response.data.beds_consulta || [];
-      const urgenciasData = response.data.beds_preparacion || [];
-      const hospitalizadosData = response.data.beds_recuperacion || [];
-
-      // Guardar en caché por separado
-      await Promise.all([
-        CacheService.set(CACHE_KEY_CONSULTA, consultaData, CACHE_TTL),
-        CacheService.set(CACHE_KEY_URGENCIAS, urgenciasData, CACHE_TTL),
-        CacheService.set(CACHE_KEY_HOSPITALIZADOS, hospitalizadosData, CACHE_TTL)
-      ]);
-
-      setConsulta(consultaData);
-      setUrgencias(urgenciasData);
-      setHospitalizados(hospitalizadosData);
-      setPageConsulta((page) => Math.min(page, Math.max(1, Math.ceil(consultaData.length / ITEMS_PER_PAGE))));
-      setPageUrgencias((page) => Math.min(page, Math.max(1, Math.ceil(urgenciasData.length / ITEMS_PER_PAGE))));
-      setPageHospitalizados((page) => Math.min(page, Math.max(1, Math.ceil(hospitalizadosData.length / ITEMS_PER_PAGE))));
-
-    } catch (error) {
-
-      // Intentar cargar desde caché aunque esté expirada
-      const [cachedConsulta, cachedUrgencias, cachedHospitalizados] = await Promise.all([
-        CacheService.get(CACHE_KEY_CONSULTA),
-        CacheService.get(CACHE_KEY_URGENCIAS),
-        CacheService.get(CACHE_KEY_HOSPITALIZADOS)
-      ]);
-
-      if (cachedConsulta && cachedUrgencias && cachedHospitalizados) {
-        setConsulta(cachedConsulta);
-        setUrgencias(cachedUrgencias);
-        setHospitalizados(cachedHospitalizados);
-        Alert.alert(t('common.noConnection'), t('common.showingCachedData'));
-      } else {
-        Alert.alert(t('common.error'), t('common.couldNotLoad'));
-      }
-    } finally {
+  const requests = useMedicalRequests('nursing-patient-list');
+  const loadPatients = async () => {
+    setLoading(true);
+    await requests.load('/medico', data => {
+      setConsulta(data.beds_consulta); setUrgencias(data.beds_preparacion); setHospitalizados(data.beds_recuperacion);
       setLoading(false);
-    }
+    }, data => ['beds_consulta', 'beds_preparacion', 'beds_recuperacion'].every(key => Array.isArray(data?.[key])));
+    if (requests.current()) setLoading(false);
   };
 
   const onRefresh = useCallback(async () => {
@@ -149,14 +92,14 @@ const EnfermeriaScreen = ({ navigation }) => {
   const renderPatientCard = (item, index, area, areaColor) => {
     const isOccupied = item.estatus === 'OCUPADA' && item.tiene_atencion;
     const displayName = isOccupied ? getPatientName(item) : '\u2014';
-    
+
     return (
       <TouchableOpacity
         key={item.id_atencion || item.id_cama || index}
         style={[styles.bedCard, isOccupied && styles.bedCardOccupied]}
         onPress={() => {
           if (isOccupied && item.id_atencion && item.Id_exp) {
-            navigation.navigate('EnfermeriaPatientDetail', { 
+            navigation.navigate('EnfermeriaPatientDetail', {
               id_atencion: item.id_atencion,
               Id_exp: item.Id_exp
             });
@@ -166,10 +109,10 @@ const EnfermeriaScreen = ({ navigation }) => {
         }}
       >
         <View style={[styles.bedIcon, { backgroundColor: isOccupied ? areaColor + '20' : '#e2e8f020' }]}>
-          <Ionicons 
-            name={isOccupied ? "person-outline" : "bed-outline"} 
-            size={28} 
-            color={isOccupied ? areaColor : '#a0aec0'} 
+          <Ionicons
+            name={isOccupied ? "person-outline" : "bed-outline"}
+            size={28}
+            color={isOccupied ? areaColor : '#a0aec0'}
           />
         </View>
         <Text style={styles.bedNumber}>{item.num_cama}</Text>
@@ -219,11 +162,11 @@ const EnfermeriaScreen = ({ navigation }) => {
             >
               <Ionicons name="chevron-back" size={20} color={page === 1 ? '#cbd5e0' : color} />
             </TouchableOpacity>
-            
+
             <Text style={styles.pageInfo}>
               {page} / {totalPages}
             </Text>
-            
+
             <TouchableOpacity
               style={[styles.pageArrow, page === totalPages && styles.pageArrowDisabled]}
               onPress={() => page < totalPages && setPage(page + 1)}
@@ -236,6 +179,8 @@ const EnfermeriaScreen = ({ navigation }) => {
       </View>
     );
   };
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   if (loading) {
     return (
@@ -265,6 +210,7 @@ const EnfermeriaScreen = ({ navigation }) => {
         </TouchableOpacity>
       </LinearGradient>
 
+      <NursingConnectionStatus {...requests.connection} />
       {/* Bienvenida */}
       <View style={styles.welcomeCard}>
         <View>

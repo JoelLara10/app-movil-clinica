@@ -60,7 +60,7 @@ const DiagnosisScreen = ({ navigation, route }) => {
       setLoadingData(false);
       return;
     }
-    await load(`/appointments/${id_atencion}/diagnosis`, data => { setCurrentDiagnosis(data); if (!dirty.current) setFormData({diagnostico_principal: data.diagnostico_principal || '', diagnosticos_secundarios: data.diagnosticos_secundarios || '', observaciones: data.observaciones || ''}); }, 'object');
+    await load(`/appointments/${id_atencion}/diagnosis`, data => { setCurrentDiagnosis(data); if (!dirty.current) setFormData({diagnostico_principal: data.diagnostico_principal || '', diagnosticos_secundarios: data.diagnosticos_secundarios || '', observaciones: data.observaciones || ''}); setLoadingData(false); }, 'object');
     if (current()) setLoadingData(false);
   };
 
@@ -70,7 +70,7 @@ const DiagnosisScreen = ({ navigation, route }) => {
       setLoadingHistory(false);
       return;
     }
-    await load(`/appointments/${id_atencion}/diagnosis/history`, data => { setHistory(data); }, 'array');
+    await load(`/appointments/${id_atencion}/diagnosis/history`, data => { setHistory(data); setLoadingHistory(false); }, 'array');
     if (current()) setLoadingHistory(false);
   };
 
@@ -189,6 +189,8 @@ const DiagnosisScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView

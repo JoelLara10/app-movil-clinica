@@ -1,3 +1,4 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
 import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import { adminErrorMessage } from '../../services/adminFeedback';
 import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
@@ -18,12 +19,9 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useLanguage } from "../../context/LanguageContext";
 import api from "../../services/api";
-import CacheService from "../../services/cacheService";
 import Pagination from "../../components/Pagination";
 import moment from "moment";
 
-const CACHE_KEY_PREFIX = "enfermeria_vital_signs_";
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
@@ -34,10 +32,9 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
   const sending = useRef(false);
   const currentAttention = useRef(id_atencion);
   currentAttention.current = id_atencion;
-  const [historyError, setHistoryError] = useState('');
-  const [historySource, setHistorySource] = useState('loading');
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     ta: "",
@@ -56,45 +53,19 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
     loadVitalSignsHistory(true);
   }, [id_atencion, Id_exp]);
 
-  const loadVitalSignsHistory = async (forceRefresh = false) => {
+  const loadVitalSignsHistory = async () => {
     const contextError = nursingContextError(id_atencion, Id_exp);
-    if (contextError) { setHistorySource('error'); setHistoryError(contextError); setLoadingHistory(false); return; }
-    try {
-      setLoadingHistory(true);
-      setHistoryError('');
-      setHistorySource('loading');
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          setHistory(cachedData);
-          setHistorySource('cache');
-          if (forceRefresh) setCurrentHistoryPage(1);
-          setLoadingHistory(false);
-          return;
-        }
-      }
-      const response = await api.get(`/appointments/${id_atencion}/vital-signs`);
-      if (currentAttention.current !== id_atencion) return;
-      if (!Array.isArray(response.data)) throw new Error('invalid_response');
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      setHistory(response.data || []);
-      setHistorySource('remote');
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      if (currentAttention.current !== id_atencion) return;
-      setHistoryError(adminErrorMessage(error));
-      setHistorySource('error');
-      if ([401, 403].includes(error?.response?.status)) setHistory([]);
-      const cachedData = await CacheService.get(`${CACHE_KEY_PREFIX}${id_atencion}`);
-      if (cachedData && ![401, 403].includes(error?.response?.status)) {
-        setHistory(cachedData);
-        setHistorySource('cache');
-      }
-    } finally {
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/vital-signs`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const handleChange = (field, value) => {
@@ -205,6 +176,8 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
     );
   }
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
@@ -244,7 +217,7 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
       </View>
 
       {/* Formulario principal */}
-      <NursingConnectionStatus status={historySource} message={historyError} />
+      <NursingConnectionStatus {...requests.connection} />
 
       <View style={styles.mainCard}>
         <LinearGradient

@@ -116,6 +116,7 @@ test('Censo: tres filtros independientes no se concatenan en una búsqueda remot
     'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '@react-navigation/native': { useFocusEffect: callback => callback() },
+    '../../components/NursingConnectionStatus': { __esModule: true, default: 'NursingConnectionStatus' },
     '../../components/Pagination': { __esModule: true, default: 'Pagination' },
     '../../context/LanguageContext': { useLanguage: () => ({ t: key => key }) },
     '../../services/adminCache': { getAdminCache: async () => null, setAdminCache: async () => ({ timestamp: 1 }) },

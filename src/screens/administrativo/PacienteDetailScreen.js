@@ -1,3 +1,4 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -93,6 +94,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
   const idExp = patient.Id_exp || patient.id_exp || route?.params?.id_exp;
 
   const [service, setService] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [serviceQty, setServiceQty] = useState('1');
   const [serviceId, setServiceId] = useState(null);
   const [medicine, setMedicine] = useState('');
@@ -174,11 +176,6 @@ const PacienteDetailScreen = ({ navigation, route }) => {
         applyAccountsResponse(cachedData.data, requestedPage);
         setLastUpdated(cachedData.timestamp);
         setLoading(false);
-
-        if (!forceRefresh && cachedData.isFresh) {
-          setRefreshing(false);
-          return;
-        }
       }
 
       if (!silent && !cachedData) {
@@ -195,6 +192,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
       applyAccountsResponse(response, requestedPage);
       setLastUpdated(savedCache.timestamp);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       if (currentRequestId !== requestIdRef.current) {
         return;
       }
@@ -236,11 +234,6 @@ const PacienteDetailScreen = ({ navigation, route }) => {
 
         setApiNotice('');
         setLoading(false);
-
-        if (!forceRefresh && cachedAccount.isFresh && cachedOptions?.isFresh) {
-          setRefreshing(false);
-          return;
-        }
       }
 
       if (!silent && !cachedAccount) {
@@ -261,6 +254,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
 
       setApiNotice('');
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       const [cachedAccount, cachedOptions] = await Promise.all([
         getAdminCache(accountCacheKey, CACHE_TIME),
         getAdminCache(optionsCacheKey, CACHE_TIME),
@@ -358,6 +352,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
       setDownloadingDocument(doc.key || doc.title);
       await adminService.downloadDocument(doc);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       Alert.alert(
         'No se pudo abrir el documento',
         adminErrorMessage(error)
@@ -415,6 +410,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
       setMedicineQty('1');
       setMedicineId(null);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       Alert.alert('Error', adminErrorMessage(error));
     } finally {
       setSaving(false);
@@ -433,6 +429,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
       await adminService.removeCharge(idAtencion, chargeId);
       await loadAccountDetail({ silent: true, forceRefresh: true });
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       Alert.alert('Error', adminErrorMessage(error));
     }
   };
@@ -456,6 +453,7 @@ const PacienteDetailScreen = ({ navigation, route }) => {
 
       Alert.alert('Cuenta cerrada', response.message || 'Cuenta cerrada exitosamente.');
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       Alert.alert('Error', adminErrorMessage(error));
     } finally {
       setSaving(false);
@@ -622,6 +620,8 @@ const PacienteDetailScreen = ({ navigation, route }) => {
       </ScrollView>
     );
   }
+
+  if (accessDenied) return <NursingConnectionStatus status="error" message={apiNotice} />;
 
   return (
     <ScrollView

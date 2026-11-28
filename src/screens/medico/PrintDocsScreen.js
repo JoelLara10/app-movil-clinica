@@ -49,7 +49,7 @@ const PrintDocsScreen = ({ navigation, route }) => {
 
   const loadPatientInfo = async () => {
     setLoading(true);
-    await load(`/paciente/${id_atencion}/${Id_exp}`, data => setPatientInfo(data.paciente), 'object');
+    await load(`/paciente/${id_atencion}/${Id_exp}`, data => { setPatientInfo(data.paciente); setLoading(false); }, 'object');
     if (current()) setLoading(false);
   };
 
@@ -216,6 +216,8 @@ const PrintDocsScreen = ({ navigation, route }) => {
       </View>
     );
   }
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   return (
     <ScrollView style={styles.container}>

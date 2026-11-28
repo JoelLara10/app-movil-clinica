@@ -1,3 +1,4 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -64,6 +65,7 @@ const CensoScreen = ({ navigation }) => {
   });
 
   const [sections, setSections] = useState(censusSections);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [summary, setSummary] = useState({ activos: 0, areas: 3, avisos: 0 });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -197,11 +199,6 @@ const CensoScreen = ({ navigation }) => {
 
       setLastUpdated(cachedData.timestamp);
       setLoading(false);
-
-      if (!forceRefresh && cachedData.isFresh) {
-        setRefreshing(false);
-        return;
-      }
     }
 
     try {
@@ -232,6 +229,7 @@ const CensoScreen = ({ navigation }) => {
       });
       setLastUpdated(savedCache.timestamp);
     } catch (error) {
+      if ([401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED') { setAccessDenied(true); setApiNotice(adminErrorMessage(error)); return; }
       if (currentRequestId !== requestIdRef.current) {
         return;
       }
@@ -368,6 +366,8 @@ const CensoScreen = ({ navigation }) => {
       </View>
     </View>
   );
+
+  if (accessDenied) return <NursingConnectionStatus status="error" message={apiNotice} />;
 
   return (
     <ScrollView

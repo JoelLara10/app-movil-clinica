@@ -1,3 +1,4 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import { adminErrorMessage } from '../../services/adminFeedback';
 import { nursingContextError } from '../../utils/nursingValidation';
 // src/screens/enfermeria/PatientDetailScreen.js
@@ -31,6 +32,7 @@ const PatientDetailScreen = ({ navigation, route }) => {
   const [errorMessage, setErrorMessage] = useState('');
   const [patient, setPatient] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [connection, setConnection] = useState({status: 'loading'});
 
   useEffect(() => {
     moment.locale(lang === 'es' ? 'es' : 'en-gb');
@@ -43,30 +45,34 @@ const PatientDetailScreen = ({ navigation, route }) => {
     setSelectedPatient({ id_atencion, Id_exp });
   }, [id_atencion, Id_exp]);
 
-  const loadPatientData = async (forceRefresh = false) => {
+  const loadPatientData = async () => {
     const requestedPatient = `${id_atencion}:${Id_exp}`;
     const contextError = nursingContextError(id_atencion, Id_exp);
     if (contextError) { setErrorMessage(contextError); setLoading(false); return; }
     setErrorMessage('');
+    let cachedData;
     try {
       const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}_${Id_exp}`;
-      
-      const cachedData = await CacheService.get(cacheKey);
+
+      cachedData = await CacheService.get(cacheKey);
       if (currentPatient.current !== requestedPatient) return;
-      if (cachedData && !forceRefresh) {
+      if (cachedData) {
+        setConnection({status: 'refreshing'});
         setPatient(cachedData);
         setLoading(false);
-        return;
       }
       const response = await api.get(`/paciente/${id_atencion}/${Id_exp}`);
       if (currentPatient.current !== requestedPatient) return;
-      
+
       await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      
+
       setPatient(response.data);
+      setConnection({status: 'remote'});
     } catch (error) {
       if (currentPatient.current !== requestedPatient) return;
-      setErrorMessage(adminErrorMessage(error));
+      const denied = [401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED';
+      if (denied) setPatient(null);
+      setConnection({status: cachedData && !denied ? 'cache' : 'error', message: adminErrorMessage(error), denied});
     } finally {
       if (currentPatient.current === requestedPatient) setLoading(false);
     }
@@ -115,23 +121,23 @@ const PatientDetailScreen = ({ navigation, route }) => {
   //  MÓDULOS DE ENFERMERÍA CON ACCIONES DIRECTAS
   // ============================================================
   const modules = [
-    { 
-      title: t('enfermeria.vitalSigns'), 
-      icon: 'heart-outline', 
+    {
+      title: t('enfermeria.vitalSigns'),
+      icon: 'heart-outline',
       color: '#e53e3e',
       bgColor: '#fff5f5',
       onPress: navigateToVitalSigns
     },
-    { 
-      title: t('enfermeria.nursingNote'), 
-      icon: 'document-text-outline', 
+    {
+      title: t('enfermeria.nursingNote'),
+      icon: 'document-text-outline',
       color: '#4299e1',
       bgColor: '#ebf8ff',
       onPress: navigateToNote
     },
-    { 
-      title: t('enfermeria.medications'), 
-      icon: 'medkit-outline', 
+    {
+      title: t('enfermeria.medications'),
+      icon: 'medkit-outline',
       color: '#48bb78',
       bgColor: '#f0fff4',
       onPress: navigateToMedications
@@ -158,6 +164,8 @@ const PatientDetailScreen = ({ navigation, route }) => {
       onPress: navigateToCare
     },
   ];
+
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
 
   if (loading) {
     return (
@@ -186,6 +194,7 @@ const PatientDetailScreen = ({ navigation, route }) => {
         <TouchableOpacity onPress={() => loadPatientData(true)} style={styles.backButton}><Ionicons name="refresh-outline" size={24} color="#fff" /></TouchableOpacity>
       </LinearGradient>
 
+      <NursingConnectionStatus {...connection} />
       <View style={styles.mainCard}>
         <View style={styles.patientHeader}>
           <View style={styles.avatar}>

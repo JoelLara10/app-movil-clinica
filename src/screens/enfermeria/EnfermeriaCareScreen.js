@@ -1,5 +1,5 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
 import NursingConnectionStatus from '../../components/NursingConnectionStatus';
-import { adminErrorMessage } from '../../services/adminFeedback';
 import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaCareScreen.js
 import React, { useState, useEffect, useRef } from 'react';
@@ -17,7 +17,6 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
-import CacheService from '../../services/cacheService';
 import Pagination from '../../components/Pagination';
 import moment from 'moment';
 import { useLanguage } from '../../context/LanguageContext';
@@ -27,8 +26,6 @@ import {
   validateNursingCare,
 } from '../../utils/clinicalSecurity';
 
-const CACHE_KEY_PREFIX = 'enfermeria_care_';
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const CARE_STATES = ['EN_PROCESO', 'PENDIENTE', 'COMPLETADO'];
 const HISTORY_ITEMS_PER_PAGE = 5;
 
@@ -39,12 +36,11 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
   const sending = useRef(false);
   const currentAttention = useRef(id_atencion);
   currentAttention.current = id_atencion;
-  const [historyError, setHistoryError] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
-  const [historyStatus, setHistoryStatus] = useState('loading');
   const [formData, setFormData] = useState({
     diagnostico_enfermeria: '',
     objetivos: '',
@@ -61,48 +57,19 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
     loadCareHistory(true);
   }, [id_atencion, Id_exp]);
 
-  const loadCareHistory = async (forceRefresh = false) => {
+  const loadCareHistory = async () => {
     const contextError = nursingContextError(id_atencion, Id_exp);
-    if (contextError) { setHistoryError(contextError); setLoadingHistory(false); return; }
-    const context = validateClinicalContext(id_atencion, Id_exp);
-    if (!context.ok) {
-      setHistoryStatus('error');
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/nursing-care`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
-      return;
+
     }
-
-    const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-    try {
-      setLoadingHistory(true);
-      setHistoryError('');
-      setHistoryStatus('loading');
-
-      // Consulta remota real: GET protegido por el interceptor JWT de api.js.
-      const response = await api.get(`/appointments/${id_atencion}/nursing-care`);
-      if (currentAttention.current !== id_atencion) return;
-      if (!Array.isArray(response.data)) throw new Error('invalid_response');
-      const remoteHistory = Array.isArray(response.data) ? response.data : [];
-
-      await CacheService.set(cacheKey, remoteHistory, CACHE_TTL);
-      setHistory(remoteHistory);
-      setHistoryStatus('remote');
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      if (currentAttention.current !== id_atencion) return;
-      setHistoryError(adminErrorMessage(error));
-      if ([401, 403].includes(error?.response?.status)) setHistory([]);
-      // Si falla la red se usa únicamente una copia temporal, nunca como fuente principal.
-      const cachedData = await CacheService.get(cacheKey);
-      if (Array.isArray(cachedData) && ![401, 403].includes(error?.response?.status)) {
-        setHistory(cachedData);
-        setHistoryStatus('cache');
-      } else {
-        setHistory([]);
-        setHistoryStatus('error');
-      }
-    } finally {
-      setLoadingHistory(false);
-    }
+    return records;
   };
 
   const getEstadoColor = (estado) => {
@@ -199,7 +166,7 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
             </Text>
           </View>
         </View>
-        
+
         <View style={styles.historyContent}>
           {[
             { icon: 'clipboard-outline', color: '#667eea', label: t('enfermeria.nursingDiagnosis'), value: item.diagnostico_enfermeria },
@@ -233,6 +200,8 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
       setCurrentHistoryPage(validTotalPages);
     }
   }, [currentHistoryPage, totalHistoryPages]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container}>
@@ -275,12 +244,12 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      <NursingConnectionStatus status={historyStatus} message={historyError} />
+      <NursingConnectionStatus {...requests.connection} />
 
       {/* Tarjeta principal - Nuevo cuidado */}
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#48bb78', '#38a169']} 
+        <LinearGradient
+          colors={['#48bb78', '#38a169']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -434,13 +403,13 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
 
       {/* Historial de Cuidados */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#48bb78', '#38a169']} 
+          <LinearGradient
+            colors={['#48bb78', '#38a169']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -451,10 +420,10 @@ const EnfermeriaCareScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>
