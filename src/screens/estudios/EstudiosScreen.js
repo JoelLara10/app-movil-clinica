@@ -1,3 +1,5 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
@@ -16,7 +18,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import api from '../../services/api';
-import { getCache, setCache, CacheKeys, invalidateCachePrefix, removeCache } from '../../services/EstudiosCache';
+import { CacheKeys, invalidateCachePrefix, removeCache } from '../../services/EstudiosCache';
 
 const SECTIONS = [
   { id: 'solicitudes_lab', labelKey: 'labRequests', icon: 'flask-outline' },
@@ -49,7 +51,7 @@ const SECTION_CONFIG = {
 };
 
 const PAGE_SIZE = 5;
-const FETCH_ALL_LIMIT = 9999;
+
 
 const EstudiosScreen = ({ navigation, route }) => {
   const { user } = useAuth();
@@ -61,6 +63,7 @@ const EstudiosScreen = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const requests = useMedicalRequests(`study-list:${user?.username}:${selectedSection}`);
 
   const initialLoadDone = useRef(false);
   const skipFocusRefresh = useRef(false);
@@ -70,7 +73,7 @@ const EstudiosScreen = ({ navigation, route }) => {
     if (initialSection && SECTION_CONFIG[initialSection] && initialSection !== selectedSection) {
       setSelectedSection(initialSection);
     }
-  }, [route?.params?.initialSection, selectedSection]);
+  }, [route?.params?.initialSection]);
 
   const normalizeItem = (item = {}) => ({
     id_examen: item.id_examen ?? item._id ?? '',
@@ -96,77 +99,19 @@ const EstudiosScreen = ({ navigation, route }) => {
       return;
     }
 
-    const cacheKey = CacheKeys.estudiosAll(
-      config.type,
-      config.isPending ? 'pending' : 'completed'
-    );
+    setLoading(true);
+    setError('');
+    await requests.load(`/exams${config.endpoint}?type=${config.type}&all=true`, data => {
+      setAllItems(data.map(normalizeItem));
+      if (!force) setCurrentPage(1);
+    });
+    if (requests.current()) setLoading(false);
+  }, [selectedSection, t, user?.username]);
 
-    try {
-      setLoading(true);
-      setError('');
-
-      let data = null;
-      if (!force) {
-        const cached = await getCache(cacheKey);
-        if (cached) {
-          data = cached;
-          console.log(`📦 Load from cache: ${cacheKey}`);
-        }
-      }
-
-      if (!data) {
-        console.log(`🌐 Loading from API for ${selectedSection}...`);
-        const response = await api.get(`/exams${config.endpoint}`, {
-          params: {
-            type: config.type,
-            page: 1,
-            limit: FETCH_ALL_LIMIT,
-          },
-        });
-        data = Array.isArray(response.data) ? response.data : [];
-        await setCache(cacheKey, data);
-        console.log(`💾 Saved to cache: ${cacheKey} (${data.length} records)`);
-      }
-
-      let normalized = data.map(normalizeItem);
-      normalized.sort((a, b) => {
-        const dateA = a.fecha ? new Date(a.fecha).getTime() : 0;
-        const dateB = b.fecha ? new Date(b.fecha).getTime() : 0;
-        return dateB - dateA;
-      });
-
-      setAllItems(normalized);
-      setCurrentPage(1);
-    } catch (err) {
-      const errorMsg = err.response?.data?.error || t('studies.loadError');
-      setError(errorMsg);
-      setAllItems([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedSection, t]);
-
-  const loadCounts = useCallback(async (force = false) => {
-    try {
-      if (!force) {
-        const cached = await getCache(CacheKeys.counts);
-        if (cached) {
-          setCounts(cached);
-          return;
-        }
-      }
-      const response = await api.get('/exams/counts');
-      const counts = {
-        laboratorio: response.data?.laboratorio ?? 0,
-        gabinete: response.data?.gabinete ?? 0,
-        total: response.data?.total ?? 0,
-      };
-      setCounts(counts);
-      await setCache(CacheKeys.counts, counts);
-    } catch (error) {
-      console.error('Error loading counts:', error);
-    }
-  }, []);
+  const loadCounts = useCallback(async () => {
+    await requests.load('/exams/counts', setCounts, value =>
+      value && ['laboratorio', 'gabinete', 'total'].every(key => Number.isFinite(value[key])));
+  }, [selectedSection, user?.username]);
 
   useEffect(() => {
     skipFocusRefresh.current = false;
@@ -356,6 +301,7 @@ const EstudiosScreen = ({ navigation, route }) => {
           <Ionicons name="refresh-outline" size={24} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+      <NursingConnectionStatus {...requests.connection} />
 
       <View style={styles.welcomeCard}>
         <View>
