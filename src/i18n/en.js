@@ -303,6 +303,10 @@ const en = {
 
   // Config module
   config: {
+    automationInvalid: "Check the interval (5 to 525600 minutes), retention (1 to 50), and selected collections.",
+    invalidDiagnostic: "Enter a code up to 20 characters and a diagnosis up to 250 characters.",
+    userPasswordLength: "The password cannot exceed 72 bytes.",
+
     // ConfigScreen
     systemConfig: 'System Settings',
     systemConfigDesc: 'Manage modules, catalogs, users, backups and OftalCore system parameters.',

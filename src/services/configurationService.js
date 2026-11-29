@@ -39,7 +39,7 @@ const configurationService = {
       await downloadAuthenticatedFile(
         `/backup/download/${encodeURIComponent(filename)}`,
         filename,
-        'application/json',
+        ({ json: 'application/json', zip: 'application/zip', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf' })[filename.split('.').pop().toLowerCase()] || 'application/octet-stream',
       );
     },
   },

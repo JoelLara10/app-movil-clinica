@@ -303,6 +303,10 @@ const es = {
 
   // Config module
   config: {
+    automationInvalid: "Revisa el intervalo (5 a 525600 minutos), la retención (1 a 50) y las colecciones seleccionadas.",
+    invalidDiagnostic: "Escribe un código de hasta 20 caracteres y un diagnóstico de hasta 250 caracteres.",
+    userPasswordLength: "La contraseña no puede superar 72 bytes.",
+
     // ConfigScreen
     systemConfig: 'Configuración del Sistema',
     systemConfigDesc: 'Administra módulos, catálogos, usuarios, respaldos y parámetros del sistema OftalCore.',

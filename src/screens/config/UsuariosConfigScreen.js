@@ -1,9 +1,10 @@
+import useConfigurationRequests from '../../hooks/useConfigurationRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Modal, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import ConfigHeader from './ConfigHeader';
 import { configStyles as styles } from './ConfigStyles';
-import { getConfigSection, saveConfigSection } from './configCache';
-import CacheService from '../../services/cacheService';
+import { clearConfigCache } from './configCache';
 import configurationService from '../../services/configurationService';
 import { useLanguage } from '../../context/LanguageContext';
 import DatePickerField from '../../components/DatePickerField';
@@ -27,7 +28,9 @@ const getPagedData = (data, page) => data.slice((page - 1) * ITEMS_PER_PAGE, pag
 
 export default function UsuariosConfigScreen({ navigation }) {
   const { t } = useLanguage();
+  const requests = useConfigurationRequests('config:UsuariosConfigScreen');
   const [usuarios, setUsuarios] = useState([]);
+  const [loading, setLoading] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editingUser, setEditingUser] = useState(null);
   const [page, setPage] = useState(1);
@@ -35,18 +38,13 @@ export default function UsuariosConfigScreen({ navigation }) {
   const [rolePickerVisible, setRolePickerVisible] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      const response = await configurationService.users.list();
-      const payload = response?.data || response;
-      const data = Array.isArray(payload) ? payload : payload?.data || [];
-      const canonicalUsers = data.map((user) => ({ ...user, role: canonicalRole(user.role || user.rol) }));
-      await saveConfigSection('usuarios', canonicalUsers);
-      setUsuarios(canonicalUsers);
-    } catch {
-      setUsuarios(await getConfigSection('usuarios'));
-    }
+    setLoading(true);
+    const result = await requests.load('/auth/users', data => { const rows = Array.isArray(data) ? data : data.data; setUsuarios(rows.map(user => ({...user, role: canonicalRole(user.role || user.rol)}))); setLoading(false); }, value => Array.isArray(value) || Array.isArray(value?.data));
+    if (requests.current()) setLoading(false);
+    return result;
   }, []);
-  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => { clearConfigCache().catch(() => {}); load(); }, [load]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true); setPage(1);
@@ -84,12 +82,17 @@ export default function UsuariosConfigScreen({ navigation }) {
   };
 
   const save = async () => {
+    return requests.run(async () => {
     const username = form.username.trim();
     const nombre = form.nombre.trim();
     if (!nombre || !username || !form.role || (!editingUser && !form.password)) {
       Alert.alert(t('config.userMissingData'), t('config.userMissingDataMsg'));
       return;
     }
+    const passwordBytes = Array.from(form.password).reduce((total, char) => {
+      const code = char.codePointAt(0); return total + (code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4);
+    }, 0);
+    if (passwordBytes > 72) return Alert.alert(t('config.error'), t('config.userPasswordLength'));
     try {
       if (editingUser) {
         const id = editingUser.id || editingUser._id;
@@ -119,37 +122,47 @@ export default function UsuariosConfigScreen({ navigation }) {
         const created = { ...(response?.user || response || {}) };
         delete created.password;
         const nextUsers = [{ ...created, role: canonicalRole(created.role || form.role) }, ...usuarios.filter((user) => user.username !== username)];
-        await saveConfigSection('usuarios', nextUsers);
+
         setUsuarios(nextUsers);
         resetForm();
         setPage(1);
         Alert.alert(t('config.userSavedTitle'), t('config.userSaved'));
       }
-    } catch (error) {
-      Alert.alert(t('config.error'), error.response?.data?.error || (editingUser ? t('config.userUpdateError') : t('config.userSaveError')));
-    }
+    } catch (error) { requests.report(error, message => Alert.alert(t('config.error'), message)); }
+
+    });
   };
 
   const toggleUser = async (user, activo) => {
+    return requests.run(async () => {
     const id = user.id || user._id;
     if (!id) return Alert.alert(t('config.error'), t('config.userIdNotFound'));
     try { await configurationService.users.update(id, { activo }); await load(); }
-    catch (error) { Alert.alert(t('config.error'), error.response?.data?.error || t('config.userUpdateError')); }
+    catch (error) { requests.report(error, message => Alert.alert(t('config.error'), message)); }
+
+    });
   };
 
   const remove = (user) => Alert.alert(t('config.deleteUserTitle'), t('config.deleteUserMsg'), [
     { text: t('config.cancel'), style: 'cancel' },
     { text: t('config.delete'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
       const id = user.id || user._id;
       if (!id) return Alert.alert(t('config.error'), t('config.userIdNotFound'));
       try { await configurationService.users.remove(id); await load(); }
-      catch (error) { Alert.alert(t('config.error'), error.response?.data?.error || t('config.userDeleteError')); }
-    } },
+      catch (error) { requests.report(error, message => Alert.alert(t('config.error'), message)); }
+
+    });
+  } },
   ]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <ConfigHeader title={t('config.usersTitle')} navigation={navigation} onRefresh={onRefresh} />
+      <NursingConnectionStatus {...requests.connection} />
+      {loading && <Text>{t('common.loading')}</Text>}
       <View style={styles.content}>
         <Text style={styles.sectionTitle}>👥 {editingUser ? t('config.editUser') : t('config.registerUser')}</Text>
         <View style={styles.card}>
