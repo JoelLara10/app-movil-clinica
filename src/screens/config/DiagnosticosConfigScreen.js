@@ -1,3 +1,5 @@
+import useConfigurationRequests from '../../hooks/useConfigurationRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import ConfigHeader from './ConfigHeader';
@@ -9,6 +11,7 @@ const emptyForm = { id_cie10: '', diag: '' };
 
 export default function DiagnosticosConfigScreen({ navigation }) {
   const { t } = useLanguage();
+  const requests = useConfigurationRequests('config:DiagnosticosConfigScreen');
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState(null);
@@ -18,10 +21,11 @@ export default function DiagnosticosConfigScreen({ navigation }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { const data = await configurationService.diagnostics.list(); setItems(Array.isArray(data) ? data : []); }
-    catch (error) { setMessage(error.response?.data?.error || t('config.diagnosisLoadError')); }
-    finally { setLoading(false); }
+    const result = await requests.load('/catalog/diagnostics', data => { setItems(data); setLoading(false); }, 'array');
+    if (requests.current()) setLoading(false);
+    return result;
   }, []);
+
   useEffect(() => { load(); }, [load]);
 
   const visible = useMemo(() => {
@@ -32,27 +36,37 @@ export default function DiagnosticosConfigScreen({ navigation }) {
   const reset = () => { setForm(emptyForm); setEditId(null); };
 
   const save = async () => {
+    return requests.run(async () => {
     if (!form.id_cie10.trim() || !form.diag.trim()) return Alert.alert(t('config.diagnosisMissingData'), t('config.diagnosisMissingDataMsg'));
+    if (form.id_cie10.trim().length > 20 || form.diag.trim().length > 250) return setMessage(t('config.invalidDiagnostic'));
     try {
       const payload = { id_cie10: form.id_cie10.trim().toUpperCase(), diag: form.diag.trim() };
       if (editId === null) await configurationService.diagnostics.create(payload);
       else await configurationService.diagnostics.update(editId, payload);
       setMessage(editId === null ? t('config.diagnosisSaved') : t('config.diagnosisUpdated'));
       reset(); await load();
-    } catch (error) { setMessage(error.response?.data?.error || t('config.diagnosisSaveError')); }
+    } catch (error) { requests.report(error, setMessage); }
+
+    });
   };
 
   const remove = (item) => Alert.alert(t('config.diagnosisDeleteTitle'), `${t('config.diagnosisDeleteMsg')} ${item.id_cie10}?`, [
     { text: t('config.cancel'), style: 'cancel' },
     { text: t('config.delete'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
       try { await configurationService.diagnostics.remove(item.id_diag); setMessage(t('config.diagnosisDeleted')); await load(); }
-      catch (error) { setMessage(error.response?.data?.error || t('config.diagnosisDeleteError')); }
-    }},
+      catch (error) { requests.report(error, setMessage); }
+
+    });
+  }},
   ]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
       <ConfigHeader title={t('config.diagnosticsTitle')} navigation={navigation} onRefresh={load} />
+      <NursingConnectionStatus {...requests.connection} />
       <View style={styles.content}>
         <Text style={styles.sectionTitle}>{editId === null ? t('config.registerDiagnosis') : t('config.editDiagnosis')}</Text>
         <View style={styles.card}>

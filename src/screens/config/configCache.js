@@ -143,6 +143,7 @@ export async function resetConfigData() {
 export async function clearConfigCache() {
   await AsyncStorage.removeItem(STORAGE_KEY);
   await AsyncStorage.removeItem(CACHE_INFO_KEY);
+  await AsyncStorage.removeItem('@ineo_config_module');
 }
 
 export async function getConfigCacheInfo() {

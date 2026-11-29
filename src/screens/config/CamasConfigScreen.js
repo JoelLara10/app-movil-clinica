@@ -1,13 +1,12 @@
+import useConfigurationRequests from '../../hooks/useConfigurationRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import ConfigHeader from './ConfigHeader';
 import { configStyles as styles } from './ConfigStyles';
 import configurationService from '../../services/configurationService';
-import CacheService from '../../services/cacheService';
 import { useLanguage } from '../../context/LanguageContext';
 
-const CACHE_KEY = 'config_camas';
-const CACHE_TTL = 5 * 60 * 1000;
 const ITEMS_PER_PAGE = 8;
 
 const emptyForm = { numero: '', area: 'Hospitalizado', tipo_habitacion: 'General', piso: '', seccion: '', ocupada: 0 };
@@ -17,6 +16,7 @@ const getPagedData = (data, page) => data.slice((page - 1) * ITEMS_PER_PAGE, pag
 
 export default function CamasConfigScreen({ navigation }) {
   const { t } = useLanguage();
+  const requests = useConfigurationRequests('config:CamasConfigScreen');
   const areaOptions = [
     { value: 'Hospitalizado', label: t('config.bedAreaInpatient') },
     { value: 'Urgencias', label: t('config.bedAreaEmergency') },
@@ -45,22 +45,11 @@ export default function CamasConfigScreen({ navigation }) {
     </TouchableOpacity>
   );
 
-  const load = useCallback(async (forceRefresh = false) => {
+  const load = useCallback(async () => {
     setLoading(true);
-    try {
-      if (!forceRefresh) {
-        const cached = await CacheService.get(CACHE_KEY);
-        if (cached) { setCamas(cached); setLoading(false); return; }
-      }
-      const data = await configurationService.beds.list();
-      const list = Array.isArray(data) ? data : [];
-      await CacheService.set(CACHE_KEY, list, CACHE_TTL);
-      setCamas(list);
-    } catch (error) {
-      const cached = await CacheService.get(CACHE_KEY);
-      if (cached) { setCamas(cached); setMessage(t('config.noConnection')); }
-      else setMessage(error.response?.data?.error || t('config.bedLoadError'));
-    } finally { setLoading(false); }
+    const result = await requests.load('/beds', data => { setCamas(data); setLoading(false); }, 'array');
+    if (requests.current()) setLoading(false);
+    return result;
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -82,6 +71,7 @@ export default function CamasConfigScreen({ navigation }) {
   const reset = () => { setForm(emptyForm); setEditingId(null); };
 
   const save = async () => {
+    return requests.run(async () => {
     if (!form.numero.trim() || !form.area) return Alert.alert(t('config.bedMissingData'), t('config.bedMissingDataMsg'));
     if (camas.some((c) => String(c.numero).toLowerCase() === form.numero.trim().toLowerCase() && c.id_cama !== editingId))
       return Alert.alert(t('config.bedDuplicate'), t('config.bedDuplicateMsg'));
@@ -92,8 +82,10 @@ export default function CamasConfigScreen({ navigation }) {
       else await configurationService.beds.update(editingId, payload);
       setMessage(editingId === null ? t('config.bedSaved') : t('config.bedUpdated'));
       reset(); await load(true);
-    } catch (error) { setMessage(error.response?.data?.error || t('config.bedSaveError')); }
+    } catch (error) { requests.report(error, setMessage); }
     finally { setLoading(false); }
+
+    });
   };
 
   const edit = (cama) => {
@@ -106,15 +98,21 @@ export default function CamasConfigScreen({ navigation }) {
     Alert.alert(t('config.bedDeleteTitle'), `${t('config.bedDeleteMsg')} ${cama.numero}?`, [
       { text: t('config.cancel'), style: 'cancel' },
       { text: t('config.delete'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
         try { await configurationService.beds.remove(cama.id_cama); setMessage(t('config.bedDeleted')); await load(true); }
-        catch (error) { setMessage(error.response?.data?.error || t('config.bedDeleteError')); }
-      }},
+        catch (error) { requests.report(error, setMessage); }
+
+    });
+  }},
     ]);
   };
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <ConfigHeader title={t('config.bedsTitle')} navigation={navigation} onRefresh={onRefresh} />
+      <NursingConnectionStatus {...requests.connection} />
       <View style={styles.content}>
         <Text style={styles.sectionTitle}>{editingId === null ? t('config.registerBed') : t('config.editBed')}</Text>
         <View style={styles.card}>

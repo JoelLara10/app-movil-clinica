@@ -1,13 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import useConfigurationRequests from '../../hooks/useConfigurationRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import ConfigHeader from './ConfigHeader';
 import { configStyles as styles } from './ConfigStyles';
 import configurationService from '../../services/configurationService';
-import CacheService from '../../services/cacheService';
 import { useLanguage } from '../../context/LanguageContext';
 
-const CACHE_KEY = 'config_backups';
-const CACHE_TTL = 2 * 60 * 1000;
 const ITEMS_PER_PAGE = 6;
 
 const FORMAT_COLORS = { json: '#667eea', csv: '#38a169', xlsx: '#ed8936', pdf: '#e53e3e' };
@@ -31,9 +30,11 @@ const FilterChip = ({ value, label, active, onPress, color }) => (
 
 export default function BackupConfigScreen({ navigation }) {
   const { t } = useLanguage();
+  const requests = useConfigurationRequests('config:BackupConfigScreen');
   const [backups, setBackups] = useState([]);
   const [collections, setCollections] = useState([]);
   const [selected, setSelected] = useState([]);
+  const selectionInitialized = useRef(false);
   const [type, setType] = useState('completa');
   const [format, setFormat] = useState('json');
   const [health, setHealth] = useState(null);
@@ -45,33 +46,21 @@ export default function BackupConfigScreen({ navigation }) {
   const [filterType, setFilterType] = useState('todos');
   const [page, setPage] = useState(1);
 
-  const load = useCallback(async (forceRefresh = false) => {
+  const load = useCallback(async () => {
     setLoading(true);
-    try {
-      if (!forceRefresh) {
-        const cached = await CacheService.get(CACHE_KEY);
-        if (cached) {
-          setBackups(cached.backups); setCollections(cached.collections);
-          setSelected((old) => old.length ? old.filter((n) => cached.collections.includes(n)) : cached.collections);
-          setHealth(cached.health); setLoading(false); return;
-        }
-      }
-      const [list, names, status] = await Promise.all([
-        configurationService.backups.list(),
-        configurationService.backups.collections(),
-        configurationService.backups.health(),
-      ]);
-      const backupList = Array.isArray(list) ? list : [];
-      const collectionList = Array.isArray(names) ? names : [];
-      await CacheService.set(CACHE_KEY, { backups: backupList, collections: collectionList, health: status }, CACHE_TTL);
-      setBackups(backupList); setCollections(collectionList);
-      setSelected((old) => old.length ? old.filter((n) => collectionList.includes(n)) : collectionList);
-      setHealth(status);
-    } catch (error) {
-      const cached = await CacheService.get(CACHE_KEY);
-      if (cached) { setBackups(cached.backups); setCollections(cached.collections); setHealth(cached.health); setMessage(t('config.noConnection')); }
-      else setMessage(error.response?.data?.error || t('config.backupLoadError'));
-    } finally { setLoading(false); }
+    const available = new Set();
+    const ready = key => { available.add(key); if (available.size === 3) setLoading(false); };
+    await Promise.all([
+      requests.load('/backup', data => { setBackups(data); ready('list'); }),
+      requests.load('/backup/collections', data => {
+        setCollections(data);
+        const initialized = selectionInitialized.current;
+        setSelected(previous => initialized ? previous.filter(name => data.includes(name)) : data);
+        selectionInitialized.current = true; ready('collections');
+      }),
+      requests.load('/backup/health', data => { setHealth(data); ready('health'); }, 'object'),
+    ]);
+    if (requests.current()) setLoading(false);
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -85,34 +74,43 @@ export default function BackupConfigScreen({ navigation }) {
   const toggle = (name) => setSelected((old) => old.includes(name) ? old.filter((item) => item !== name) : [...old, name]);
 
   const create = async () => {
+    return requests.run(async () => {
     if (!selected.length) return Alert.alert(t('config.backupMissingCollections'), t('config.backupMissingCollectionsMsg'));
     setLoading(true); setMessage(t('config.backupCreating'));
     try {
       const result = await configurationService.backups.create({ tipo: type, formato: format, colecciones: selected });
       setMessage(result.message); await load(true);
-    } catch (error) { setMessage(error.response?.data?.error || error.message || t('config.backupSaveError')); }
+    } catch (error) { requests.report(error, setMessage); }
     finally { setLoading(false); }
+
+    });
   };
 
   const restore = (backup) => Alert.alert(t('config.backupRestoreTitle'), `${t('config.backupRestoreMsg')} ${backup.filename}?`, [
     { text: t('config.cancel'), style: 'cancel' },
     { text: t('config.backupRestore'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
       setLoading(true); setMessage(t('config.backupRestoring'));
       try {
         const result = await configurationService.backups.restore(backup.filename);
         const names = Array.isArray(result.collections) ? result.collections.join(', ') : '';
         setMessage(`${result.message}${names ? `. Collections: ${names}` : ''}`);
-      } catch (error) { setMessage(error.response?.data?.error || error.message || t('config.backupRestoreError')); }
+      } catch (error) { requests.report(error, setMessage); }
       finally { setLoading(false); }
-    }},
+
+    });
+  }},
   ]);
 
   const remove = (backup) => Alert.alert(t('config.backupDeleteTitle'), `${t('config.backupDeleteMsg')} ${backup.filename}?`, [
     { text: t('config.cancel'), style: 'cancel' },
     { text: t('config.delete'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
       try { await configurationService.backups.remove(backup.filename); setMessage(t('config.backupDeleted')); await load(true); }
-      catch (error) { setMessage(error.response?.data?.error || t('config.backupDeleteError')); }
-    }},
+      catch (error) { requests.report(error, setMessage); }
+
+    });
+  }},
   ]);
 
   const resetFilters = () => { setSearch(''); setFilterFormat('todos'); setFilterType('todos'); setPage(1); };
@@ -139,9 +137,12 @@ export default function BackupConfigScreen({ navigation }) {
     full: t('config.backupFull'),
   };
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <ConfigHeader title={t('config.backupsTitle')} navigation={navigation} onRefresh={onRefresh} />
+      <NursingConnectionStatus {...requests.connection} />
       <View style={styles.content}>
 
         <View style={styles.card}>
@@ -236,7 +237,7 @@ export default function BackupConfigScreen({ navigation }) {
               <View style={styles.wrapRow}>
                 <TouchableOpacity style={styles.secondaryButton} onPress={async () => {
                   try { await configurationService.backups.download(backup.filename); }
-                  catch (error) { setMessage(error.message || t('config.backupDownloadError')); }
+                  catch (error) { requests.report(error, setMessage); }
                 }}>
                   <Text style={styles.secondaryText}>{t('config.backupDownload')}</Text>
                 </TouchableOpacity>
