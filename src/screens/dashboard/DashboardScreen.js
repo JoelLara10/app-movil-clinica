@@ -290,7 +290,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    marginTop: -35,
+    marginTop: 16,
   },
   statsContainerLarge: { paddingHorizontal: 40 },
   statCard: {
