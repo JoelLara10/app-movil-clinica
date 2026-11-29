@@ -1,3 +1,5 @@
+import useMedicalRequests from '../hooks/useMedicalRequests';
+import ConnectionStatus from './NursingConnectionStatus';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -8,48 +10,49 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Dimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import api from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { downloadAuthenticatedFile } from '../services/fileService';
+import { loadStudyImage } from '../services/studyImage';
 
-const { width, height } = Dimensions.get('window');
-
-export default function ViewResultForm({ navigation, route }) {
+export default function ViewResultForm(props) {
+  return <StudyForm key={`${props.route?.params?.id_examen}:${props.route?.params?.tipo}`} {...props} />;
+}
+function StudyForm({ navigation, route }) {
   const { t } = useLanguage();
-  const { id_examen, tipo } = route.params;
+  const { id_examen, tipo = 'LABORATORIO' } = route.params || {};
   const [loading, setLoading] = useState(true);
   const [archivos, setArchivos] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [imageSource, setImageSource] = useState(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState(0);
 
-  const baseUrl = api.defaults.baseURL?.replace('/api/v1', '');
-
+  const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
+  const reload = async () => {
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
+      setError(t('studies.missingExamId')); setLoading(false); return;
+    }
+    await requests.load(`/exams/${id_examen}/files?type=${tipo}`, data => { setLoading(false); setArchivos(data); setSelectedFile(previous => data.find(file => file.nombre === previous?.nombre) || data[0] || null); }, 'array');
+    if (requests.current()) { setLoading(false); setPreviewRevision(value => value + 1); }
+  };
+  useEffect(() => { reload(); }, [id_examen, tipo]);
   useEffect(() => {
-    const loadFiles = async () => {
-      try {
-        setLoading(true);
-        const response = await api.get(`/exams/${id_examen}/files`, {
-          params: { type: tipo }
-        });
-        setArchivos(response.data);
-        if (response.data.length > 0) {
-          setSelectedFile(response.data[0]);
-        }
-        setError('');
-      } catch (err) {
-        console.error('Error loading files:', err);
-        setError(t('studies.couldNotLoadFiles'));
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadFiles();
-  }, [id_examen, tipo, t]);
+    let active = true;
+    setImageSource(null); setImageError(false);
+    if (!['png', 'jpg', 'jpeg', 'gif'].includes(selectedFile?.tipo?.toLowerCase())) return () => { active = false; };
+    setImageLoading(true);
+    loadStudyImage(id_examen, selectedFile.nombre).then(source => {
+      if (active) setImageSource(source);
+    }).catch(() => { if (active) setImageError(true); })
+      .finally(() => { if (active) setImageLoading(false); });
+    return () => { active = false; };
+  }, [id_examen, selectedFile?.nombre, previewRevision]);
 
   const handleSelectFile = (file) => {
     setSelectedFile(file);
@@ -61,9 +64,9 @@ export default function ViewResultForm({ navigation, route }) {
     try {
       setDownloading(true);
       await downloadAuthenticatedFile(
-        selectedFile.url,
+        `/exams/${id_examen}/results/file?filename=${encodeURIComponent(selectedFile.nombre)}`,
         selectedFile.nombre,
-        selectedFile.mimeType || 'application/octet-stream',
+        selectedFile.mimeType || (selectedFile.tipo?.toLowerCase() === 'pdf' ? 'application/pdf' : selectedFile.tipo?.toLowerCase() === 'png' ? 'image/png' : 'image/jpeg'),
       );
     } catch (_err) {
       Alert.alert(t('studies.error'), t('studies.downloadError'));
@@ -85,8 +88,7 @@ export default function ViewResultForm({ navigation, route }) {
       );
     }
 
-    const ext = selectedFile.tipo;
-    const fileUrl = `${baseUrl}${selectedFile.url}`;
+    const ext = selectedFile.tipo?.toLowerCase();
 
     if (ext === 'pdf') {
       return (
@@ -119,12 +121,17 @@ export default function ViewResultForm({ navigation, route }) {
     } else if (['png', 'jpg', 'jpeg', 'gif'].includes(ext)) {
       return (
         <View style={styles.imageContainer}>
-          <Image
-            source={{ uri: fileUrl }}
+          {imageLoading && <ActivityIndicator color="#667eea" />}
+          {imageError && <Text accessibilityRole="alert" style={styles.errorText}>{t('studies.imageLoadError')}</Text>}
+          {imageSource && <Image
+            source={imageSource}
             style={styles.previewImage}
             resizeMode="contain"
-            onError={() => Alert.alert(t('studies.error'), t('studies.imageLoadError'))}
-          />
+            onError={() => setImageError(true)}
+          />}
+          <TouchableOpacity style={styles.downloadButton} onPress={handleDownload} disabled={downloading}>
+            <Text style={styles.downloadText}>{t('studies.downloadFile')}</Text>
+          </TouchableOpacity>
         </View>
       );
     } else {
@@ -175,6 +182,8 @@ export default function ViewResultForm({ navigation, route }) {
     );
   }
 
+  if (requests.connection.denied) return <ConnectionStatus {...requests.connection} />;
+
   return (
     <View style={styles.container}>
       <LinearGradient colors={['#667eea', '#764ba2']} style={styles.header}>
@@ -184,10 +193,11 @@ export default function ViewResultForm({ navigation, route }) {
         <Text style={styles.headerTitle}>
           <Ionicons name="eye-outline" size={20} color="#fff" /> {t('studies.viewResults')}
         </Text>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.refreshButton}>
-          <Ionicons name="close-outline" size={24} color="#fff" />
+        <TouchableOpacity onPress={reload} accessibilityLabel="Recargar" style={styles.backButton}>
+          <Ionicons name="refresh" size={24} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+      <ConnectionStatus {...requests.connection} />
 
       {/* Summary Card */}
       <View style={styles.summaryCard}>
@@ -512,7 +522,8 @@ const styles = StyleSheet.create({
   },
   previewImage: {
     width: '100%',
-    height: '100%',
+    flex: 1,
+    minHeight: 0,
   },
   downloadButton: {
     backgroundColor: '#667eea',

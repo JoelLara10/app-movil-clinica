@@ -1,5 +1,9 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { adminErrorMessage } from '../../services/adminFeedback';
+import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaAssessmentScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,22 +18,23 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
-import CacheService from '../../services/cacheService';
 import Pagination from '../../components/Pagination';
 import moment from 'moment';
 import { useLanguage } from '../../context/LanguageContext';
 
-const CACHE_KEY_PREFIX = 'enfermeria_assessment_';
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
   const { t, lang } = useLanguage();
-  const { id_atencion, Id_exp } = route.params;
+  const { id_atencion, Id_exp } = route?.params || {};
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
+  const currentAttention = useRef(id_atencion);
+  currentAttention.current = id_atencion;
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     estado_general: '',
@@ -42,54 +47,43 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
 
   // Cargar historial de valoraciones
   useEffect(() => {
-    loadAssessmentHistory();
-  }, []);
+    setHistory([]);
+    setFormData({ estado_general: '', dolor: '', movilidad: '', riesgo_caidas: '', riesgo_upp: '', observaciones: '' });
+    loadAssessmentHistory(true);
+  }, [id_atencion, Id_exp]);
 
-  const loadAssessmentHistory = async (forceRefresh = false) => {
-    try {
-      setLoadingHistory(true);
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          console.log('📦 Historial de valoraciones cargado desde caché');
-          setHistory(cachedData);
-          setLoadingHistory(false);
-          return;
-        }
-      }
-
-      console.log('🌐 Cargando historial de valoraciones desde API...');
-      const response = await api.get(`/appointments/${id_atencion}/nursing-assessment`);
-      
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      setHistory(response.data || []);
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      console.error('Error loading assessment history:', error);
-      
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-      const cachedData = await CacheService.get(cacheKey);
-      if (cachedData) {
-        console.log('📦 Historial de valoraciones cargado desde caché (fallback)');
-        setHistory(cachedData);
-      }
-    } finally {
+  const loadAssessmentHistory = async () => {
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/nursing-assessment`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const handleSubmit = async () => {
+    if (sending.current) return;
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    const checked = validateNursingInput('assessment', formData);
+    if (contextError || checked.error) { Alert.alert(t('common.warning'), contextError || checked.error); return; }
+
     const hasData = Object.values(formData).some(value => value.trim() !== '');
     if (!hasData) {
       Alert.alert(t('common.warning'), t('enfermeria.newAssessment'));
       return;
     }
 
+    sending.current = true;
     setLoading(true);
     try {
-      const response = await api.post(`/appointments/${id_atencion}/nursing-assessment`, formData);
+      const response = await api.post(`/appointments/${id_atencion}/nursing-assessment`, checked.data);
+      if (currentAttention.current !== id_atencion) return;
       if (response.data) {
         Alert.alert(t('common.success'), t('enfermeria.assessmentTitle'));
         setFormData({
@@ -103,9 +97,10 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
         await loadAssessmentHistory(true);
       }
     } catch (error) {
-      console.error('Error saving assessment:', error);
-      Alert.alert(t('common.error'), error.response?.data?.error || t('enfermeria.couldNotLoad'));
+      if (currentAttention.current !== id_atencion) return;
+      Alert.alert(t('common.error'), adminErrorMessage(error));
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -129,7 +124,7 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
             </Text>
           </View>
         </View>
-        
+
         <View style={styles.historyContent}>
           {valoracion.estado_general && (
             <View style={styles.historyField}>
@@ -191,6 +186,8 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
     }
   }, [currentHistoryPage, totalHistoryPages]);
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
@@ -209,6 +206,8 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
           <Ionicons name="refresh-outline" size={22} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+
+
 
       {/* Información del paciente */}
       <View style={styles.patientInfoCard}>
@@ -233,9 +232,11 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
       </View>
 
       {/* Tarjeta principal - Nueva valoración */}
+      <NursingConnectionStatus {...requests.connection} />
+
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#667eea', '#764ba2']} 
+        <LinearGradient
+          colors={['#667eea', '#764ba2']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -359,13 +360,13 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
 
       {/* Historial de Valoraciones */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#667eea', '#764ba2']} 
+          <LinearGradient
+            colors={['#667eea', '#764ba2']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -376,10 +377,10 @@ const EnfermeriaAssessmentScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>

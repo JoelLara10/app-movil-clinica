@@ -1,5 +1,8 @@
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { adminErrorMessage } from '../../services/adminFeedback';
+import { nursingContextError } from '../../utils/nursingValidation';
 // src/screens/enfermeria/PatientDetailScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,7 +10,6 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,44 +24,57 @@ const CACHE_KEY_PREFIX = 'enfermeria_patient_detail_';
 const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 
 const PatientDetailScreen = ({ navigation, route }) => {
-  const { id_atencion, Id_exp } = route.params;
+  const { id_atencion, Id_exp } = route?.params || {};
+  const currentPatient = useRef(`${id_atencion}:${Id_exp}`);
+  currentPatient.current = `${id_atencion}:${Id_exp}`;
   const { setSelectedPatient } = usePatient();
   const { t, lang } = useLanguage();
+  const [errorMessage, setErrorMessage] = useState('');
   const [patient, setPatient] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [connection, setConnection] = useState({status: 'loading'});
 
   useEffect(() => {
     moment.locale(lang === 'es' ? 'es' : 'en-gb');
   }, [lang]);
 
   useEffect(() => {
+    setPatient(null);
+    setLoading(true);
     loadPatientData();
     setSelectedPatient({ id_atencion, Id_exp });
-  }, []);
+  }, [id_atencion, Id_exp]);
 
   const loadPatientData = async () => {
+    const requestedPatient = `${id_atencion}:${Id_exp}`;
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    if (contextError) { setErrorMessage(contextError); setLoading(false); return; }
+    setErrorMessage('');
+    let cachedData;
     try {
       const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}_${Id_exp}`;
-      
-      const cachedData = await CacheService.get(cacheKey);
+
+      cachedData = await CacheService.get(cacheKey);
+      if (currentPatient.current !== requestedPatient) return;
       if (cachedData) {
-        console.log('📦 Datos del paciente (enfermería) desde caché');
+        setConnection({status: 'refreshing'});
         setPatient(cachedData);
         setLoading(false);
-        return;
       }
-
-      console.log('🌐 Cargando paciente (enfermería) desde API...');
       const response = await api.get(`/paciente/${id_atencion}/${Id_exp}`);
-      
+      if (currentPatient.current !== requestedPatient) return;
+
       await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      
+
       setPatient(response.data);
+      setConnection({status: 'remote'});
     } catch (error) {
-      console.error('Error loading patient:', error);
-      Alert.alert(t('common.error'), t('common.couldNotLoad'));
+      if (currentPatient.current !== requestedPatient) return;
+      const denied = [401, 403].includes(error?.response?.status) || error?.code === 'ERR_SESSION_CHANGED';
+      if (denied) setPatient(null);
+      setConnection({status: cachedData && !denied ? 'cache' : 'error', message: adminErrorMessage(error), denied});
     } finally {
-      setLoading(false);
+      if (currentPatient.current === requestedPatient) setLoading(false);
     }
   };
 
@@ -106,23 +121,23 @@ const PatientDetailScreen = ({ navigation, route }) => {
   //  MÓDULOS DE ENFERMERÍA CON ACCIONES DIRECTAS
   // ============================================================
   const modules = [
-    { 
-      title: t('enfermeria.vitalSigns'), 
-      icon: 'heart-outline', 
+    {
+      title: t('enfermeria.vitalSigns'),
+      icon: 'heart-outline',
       color: '#e53e3e',
       bgColor: '#fff5f5',
       onPress: navigateToVitalSigns
     },
-    { 
-      title: t('enfermeria.nursingNote'), 
-      icon: 'document-text-outline', 
+    {
+      title: t('enfermeria.nursingNote'),
+      icon: 'document-text-outline',
       color: '#4299e1',
       bgColor: '#ebf8ff',
       onPress: navigateToNote
     },
-    { 
-      title: t('enfermeria.medications'), 
-      icon: 'medkit-outline', 
+    {
+      title: t('enfermeria.medications'),
+      icon: 'medkit-outline',
       color: '#48bb78',
       bgColor: '#f0fff4',
       onPress: navigateToMedications
@@ -150,6 +165,8 @@ const PatientDetailScreen = ({ navigation, route }) => {
     },
   ];
 
+  if (connection.denied) return <NursingConnectionStatus {...connection} />;
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -166,6 +183,7 @@ const PatientDetailScreen = ({ navigation, route }) => {
 
   return (
     <ScrollView style={styles.container}>
+      {errorMessage ? <Text accessibilityRole="alert" style={{ margin: 16, color: '#9b1c1c' }}>{errorMessage}</Text> : null}
       <LinearGradient colors={['#667eea', '#764ba2']} style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color="#fff" />
@@ -173,9 +191,10 @@ const PatientDetailScreen = ({ navigation, route }) => {
         <Text style={styles.headerTitle}>
           <Ionicons name="person-outline" size={20} color="#fff" /> {t('enfermeria.patientDetail')}
         </Text>
-        <View style={{ width: 40 }} />
+        <TouchableOpacity onPress={() => loadPatientData(true)} style={styles.backButton}><Ionicons name="refresh-outline" size={24} color="#fff" /></TouchableOpacity>
       </LinearGradient>
 
+      <NursingConnectionStatus {...connection} />
       <View style={styles.mainCard}>
         <View style={styles.patientHeader}>
           <View style={styles.avatar}>
@@ -254,6 +273,7 @@ const PatientDetailScreen = ({ navigation, route }) => {
               key={index}
               style={[styles.moduleCard, { backgroundColor: mod.bgColor }]}
               onPress={mod.onPress}
+              disabled={!patient}
             >
               <View style={[styles.moduleIcon, { backgroundColor: mod.color + '20' }]}>
                 <Ionicons name={mod.icon} size={24} color={mod.color} />

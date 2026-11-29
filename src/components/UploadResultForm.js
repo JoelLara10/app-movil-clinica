@@ -1,3 +1,6 @@
+import useMedicalRequests from '../hooks/useMedicalRequests';
+import ConnectionStatus from './NursingConnectionStatus';
+import { adminErrorMessage } from '../services/adminFeedback';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -13,12 +16,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import api from '../services/api';
-import { getCache, setCache, CacheKeys, invalidateCachePrefix, removeCache } from '../services/EstudiosCache';
+import { CacheKeys, invalidateCachePrefix, removeCache } from '../services/EstudiosCache';
 import { useLanguage } from '../context/LanguageContext';
 
-export default function UploadResultForm({ navigation, route }) {
+export default function UploadResultForm(props) {
+  return <StudyForm key={`${props.route?.params?.id_examen}:${props.route?.params?.tipo}`} {...props} />;
+}
+function StudyForm({ navigation, route }) {
   const { t } = useLanguage();
-  const { id_examen, tipo } = route.params;
+  const { id_examen, tipo = 'LABORATORIO' } = route.params || {};
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [solicitud, setSolicitud] = useState(null);
@@ -29,28 +35,15 @@ export default function UploadResultForm({ navigation, route }) {
   // ============================================================
   //  LOAD REQUEST WITH CACHE
   // ============================================================
-  useEffect(() => {
-    const loadSolicitud = async () => {
-      try {
-        setLoading(true);
-        const cacheKey = CacheKeys.examenInfo(id_examen);
-        let data = await getCache(cacheKey);
-        if (!data) {
-          const response = await api.get(`/exams/${id_examen}/info`);
-          data = response.data;
-          await setCache(cacheKey, data);
-        }
-        setSolicitud(data);
-        setError('');
-      } catch (err) {
-        console.error('Error loading request:', err);
-        setError(t('studies.couldNotLoadInfo'));
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadSolicitud();
-  }, [id_examen, t]);
+  const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
+  const reload = async () => {
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
+      setError(t('studies.missingExamId')); setLoading(false); return;
+    }
+    await requests.load(`/exams/${id_examen}/info`, data => { setLoading(false); setSolicitud(data); }, value => value && typeof value.paciente === 'string');
+    if (requests.current()) setLoading(false);
+  };
+  useEffect(() => { reload(); }, [id_examen, tipo]);
 
   // ============================================================
   //  FILE SELECTION
@@ -104,7 +97,6 @@ export default function UploadResultForm({ navigation, route }) {
       });
 
     } catch (err) {
-      console.error('Error selecting files:', err);
       Alert.alert(t('studies.error'), t('studies.selectFilesError'));
     }
   };
@@ -117,6 +109,9 @@ export default function UploadResultForm({ navigation, route }) {
   //  SUBMIT WITH CACHE INVALIDATION
   // ============================================================
   const handleSubmit = async () => {
+    if (requests.sending.current) return;
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) return;
+    if (!requests.current() || requests.connection.status === 'error') return;
     if (archivos.length === 0) {
       Alert.alert(t('studies.error'), t('studies.selectAtLeastOneFile'));
       return;
@@ -130,6 +125,12 @@ export default function UploadResultForm({ navigation, route }) {
       }
     }
 
+    const message = archivos.length > 10 ? 'Selecciona como máximo 10 archivos.'
+      : observaciones.length > 2000 ? 'Las observaciones deben tener como máximo 2000 caracteres.'
+      : archivos.some(file => !/\.(pdf|png|jpe?g)$/i.test(file.name) || !file.size || file.size > 25 * 1024 * 1024)
+        ? 'Selecciona archivos PDF, PNG o JPEG con datos y de hasta 25 MB.' : '';
+    if (message) { Alert.alert(t('studies.error'), message); return; }
+    requests.sending.current = true;
     setSubmitting(true);
 
     try {
@@ -159,20 +160,17 @@ export default function UploadResultForm({ navigation, route }) {
       await removeCache(CacheKeys.counts);
       await removeCache(CacheKeys.examenInfo(id_examen));
 
+      if (!requests.current()) return;
       Alert.alert(t('studies.success'), t('studies.uploadSuccess'), [
         { text: 'OK', onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
-      console.error('Error uploading:', err);
       let msg = t('studies.uploadError');
-      if (err.response?.data?.error) {
-        msg = err.response.data.error;
-      } else if (err.message) {
-        msg = err.message;
-      }
+      msg = adminErrorMessage(err, msg);
       Alert.alert(t('studies.error'), msg);
     } finally {
-      setSubmitting(false);
+      requests.sending.current = false;
+      if (requests.current()) setSubmitting(false);
     }
   };
 
@@ -199,6 +197,8 @@ export default function UploadResultForm({ navigation, route }) {
     );
   }
 
+  if (requests.connection.denied) return <ConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       <LinearGradient colors={['#667eea', '#764ba2']} style={styles.header}>
@@ -208,8 +208,9 @@ export default function UploadResultForm({ navigation, route }) {
         <Text style={styles.headerTitle}>
           <Ionicons name="cloud-upload-outline" size={20} color="#fff" /> {t('studies.uploadResults')}
         </Text>
-        <View style={{ width: 40 }} />
+        <TouchableOpacity onPress={reload} accessibilityLabel="Recargar" style={styles.backButton}><Ionicons name="refresh" size={24} color="#fff" /></TouchableOpacity>
       </LinearGradient>
+      <ConnectionStatus {...requests.connection} />
 
       {/* Patient Info Card */}
       <View style={styles.patientCard}>

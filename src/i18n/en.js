@@ -97,6 +97,7 @@ const en = {
     monitoring: 'Patient monitoring',
     monitoringDesc: 'ESP32 readings and possible fall alerts',
     greeting: 'Hello',
+    loadError: "Some indicators could not be refreshed. Check your connection and try again; available values come from the last successful request.",
     activePatients: 'Active Patients',
     occupiedBeds: 'Occupied Beds',
     pendingStudies: 'Pending Studies',
@@ -182,6 +183,7 @@ const en = {
   },
 
   administrative: {
+    patientManagementDesc: 'Registration, records and accounts',
     title: 'Administrative',
     modules: 'Administrative Modules',
     openModule: 'Open module',
@@ -301,6 +303,10 @@ const en = {
 
   // Config module
   config: {
+    automationInvalid: "Check the interval (5 to 525600 minutes), retention (1 to 50), and selected collections.",
+    invalidDiagnostic: "Enter a code up to 20 characters and a diagnosis up to 250 characters.",
+    userCredentialLength: "The password cannot exceed 72 bytes.",
+
     // ConfigScreen
     systemConfig: 'System Settings',
     systemConfigDesc: 'Manage modules, catalogs, users, backups and OftalCore system parameters.',
@@ -570,6 +576,8 @@ const en = {
 
   // Common
   studies: {
+    noSearchResults: 'No matching studies', tryAnotherSearch: 'Try another patient, study or request number.',
+    searchStudies: 'Search patient, study or request number', clearSearch: 'Clear search',
     module: 'Studies Module', management: 'Study Management',
     labRequests: 'Lab Requests', imagingRequests: 'Imaging Requests',
     labResults: 'Lab Results', imagingResults: 'Imaging Results',
@@ -615,6 +623,7 @@ const en = {
     fileAvailable: '{{count}} file available', filesAvailable: '{{count}} files available'
   },
   common: {
+    cachedDataRefreshing: 'Showing a temporary copy while refreshing data.',
     loading: 'Loading...',
     error: 'Error',
     cancel: 'Cancel',

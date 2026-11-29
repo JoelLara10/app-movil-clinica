@@ -1,5 +1,8 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaFluidBalanceScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,7 +17,6 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
-import CacheService from '../../services/cacheService';
 import Pagination from '../../components/Pagination';
 import moment from 'moment';
 import { useLanguage } from '../../context/LanguageContext';
@@ -24,17 +26,19 @@ const {
   normalizeFluidBalanceRecord,
 } = require('../../utils/clinicalSecurity');
 
-const CACHE_KEY_PREFIX = 'enfermeria_fluid_balance_';
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
   const { t, lang } = useLanguage();
-  const { id_atencion, Id_exp } = route.params;
+  const { id_atencion, Id_exp } = route?.params || {};
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
+  const currentAttention = useRef(id_atencion);
+  currentAttention.current = id_atencion;
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     ingresos_orales: '',
@@ -46,45 +50,32 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
 
   // Cargar historial de balances hídricos
   useEffect(() => {
-    loadFluidBalanceHistory();
-  }, []);
+    setHistory([]);
+    setFormData({ ingresos_orales: '', ingresos_iv: '', egresos_orina: '', egresos_drenajes: '', observaciones: '' });
+    loadFluidBalanceHistory(true);
+  }, [id_atencion, Id_exp]);
 
-  const loadFluidBalanceHistory = async (forceRefresh = false) => {
-    try {
-      setLoadingHistory(true);
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          console.log('📦 Historial de balance hídrico cargado desde caché');
-          setHistory(cachedData);
-          setLoadingHistory(false);
-          return;
-        }
-      }
-
-      console.log('🌐 Cargando historial de balance hídrico desde API...');
-      const response = await api.get(`/appointments/${id_atencion}/fluid-balance`);
-      
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      setHistory(response.data || []);
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      console.error('Error loading fluid balance history:', error);
-      
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-      const cachedData = await CacheService.get(cacheKey);
-      if (cachedData) {
-        console.log('📦 Historial de balance hídrico cargado desde caché (fallback)');
-        setHistory(cachedData);
-      }
-    } finally {
+  const loadFluidBalanceHistory = async () => {
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/fluid-balance`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const handleSubmit = async () => {
+    if (sending.current) return;
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    const checked = validateNursingInput('balance', formData);
+    if (contextError || checked.error) { Alert.alert(t('common.warning'), contextError || checked.error); return; }
+
     // SEGURIDAD (Jesús): acepta únicamente volúmenes numéricos, no negativos
     // y clínicamente acotados antes de calcular o transmitir el balance.
     const validation = validateFluidBalance({ id_atencion, Id_exp, formData });
@@ -93,9 +84,11 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
       return;
     }
 
+    sending.current = true;
     setLoading(true);
     try {
       const response = await api.post(`/appointments/${id_atencion}/fluid-balance`, validation.data);
+      if (currentAttention.current !== id_atencion) return;
       if (response.data) {
         Alert.alert(t('common.success'), t('enfermeria.fluidBalance'));
         setFormData({
@@ -108,13 +101,14 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
         await loadFluidBalanceHistory(true);
       }
     } catch (error) {
+      if (currentAttention.current !== id_atencion) return;
       // SEGURIDAD (Jesús): evita que errores del servidor revelen datos técnicos.
-      console.error('Error saving fluid balance request');
       Alert.alert(
         t('common.error'),
         getSafeClinicalError(error, t('enfermeria.couldNotLoad')),
       );
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -143,7 +137,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
             </Text>
           </View>
         </View>
-        
+
         <View style={styles.historyContent}>
           <View style={styles.historyRow}>
             <View style={styles.historyHalf}>
@@ -155,7 +149,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyValue}>{balance.ingresos_iv || 0} ml</Text>
             </View>
           </View>
-          
+
           <View style={styles.historyRow}>
             <View style={styles.historyHalf}>
               <Text style={styles.historyLabel}>{t('enfermeria.urine')}:</Text>
@@ -166,7 +160,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyValue}>{balance.egresos_drenajes || 0} ml</Text>
             </View>
           </View>
-          
+
           <View style={[styles.historyRow, styles.historyTotalRow]}>
             <View style={styles.historyHalf}>
               <Text style={styles.historyTotalLabel}>{t('enfermeria.totalIntake')}:</Text>
@@ -177,7 +171,7 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <Text style={styles.historyTotalValue}>{totalEgresos} ml</Text>
             </View>
           </View>
-          
+
           <View style={styles.historyBalanceRow}>
             <Text style={styles.historyBalanceLabel}>{t('enfermeria.netBalance')}:</Text>
             <Text style={[
@@ -213,6 +207,8 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
     }
   }, [currentHistoryPage, totalHistoryPages]);
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
@@ -231,6 +227,8 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
           <Ionicons name="refresh-outline" size={22} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+
+
 
       {/* Información del paciente */}
       <View style={styles.patientInfoCard}>
@@ -255,9 +253,11 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
       </View>
 
       {/* Tarjeta principal - Nuevo balance */}
+      <NursingConnectionStatus {...requests.connection} />
+
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#4299e1', '#3182ce']} 
+        <LinearGradient
+          colors={['#4299e1', '#3182ce']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -370,13 +370,13 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
 
       {/* Historial de Balances */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#4299e1', '#3182ce']} 
+          <LinearGradient
+            colors={['#4299e1', '#3182ce']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -387,10 +387,10 @@ const EnfermeriaFluidBalanceScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>
@@ -573,17 +573,17 @@ const styles = StyleSheet.create({
   historyHalf: { flex: 1 },
   historyLabel: { fontSize: 12, color: '#718096' },
   historyValue: { fontSize: 12, fontWeight: '600', color: '#2d3748' },
-  historyTotalRow: { 
-    borderTopWidth: 1, 
-    borderTopColor: '#e2e8f0', 
+  historyTotalRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
     paddingTop: 8,
     marginTop: 4,
   },
   historyTotalLabel: { fontSize: 12, fontWeight: '700', color: '#4a5568' },
   historyTotalValue: { fontSize: 13, fontWeight: '700', color: '#2d3748' },
-  historyBalanceRow: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
+  historyBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#f0f4f8',
     padding: 8,

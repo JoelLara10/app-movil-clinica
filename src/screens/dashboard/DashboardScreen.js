@@ -1,4 +1,7 @@
-import React, { useState, useEffect } from "react";
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import React, { useState, useEffect, useCallback } from "react";
+import { useFocusEffect } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -14,7 +17,6 @@ import { useAuth } from "../../context/AuthContext";
 import { useLanguage } from "../../context/LanguageContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import api from "../../services/api";
 import moment from "moment";
 import "moment/locale/es";
 import "moment/locale/en-gb";
@@ -25,32 +27,26 @@ const DashboardScreen = ({ navigation }) => {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  const [stats, setStats] = useState({
-    active_patients: { total: 0 },
-    bed_occupancy: { occupied: 0 },
-  });
-  const [pendingStudies, setPendingStudies] = useState({ total: 0 });
+  const [stats, setStats] = useState(null);
+  const [pendingStudies, setPendingStudies] = useState(null);
+  const [, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const requests = useMedicalRequests(`dashboard:${user?.id}`);
 
   useEffect(() => {
     moment.locale(lang === 'es' ? 'es' : 'en-gb');
-    loadDashboardData();
   }, [lang]);
 
-  const loadDashboardData = async () => {
-    try {
-      const statsRes = await api
-        .get("/analytics/dashboard")
-        .catch(() => ({ data: {} }));
-      setStats(statsRes.data);
+  useFocusEffect(useCallback(() => { loadDashboardData(); }, []));
 
-      const studiesRes = await api
-        .get("/exams/counts")
-        .catch(() => ({ data: { total: 0 } }));
-      setPendingStudies(studiesRes.data);
-    } catch (error) {
-      console.error("Error loading dashboard:", error);
-    }
+  const loadDashboardData = async () => {
+    const validStats = value => Number.isFinite(value?.active_patients?.total) && Number.isFinite(value?.bed_occupancy?.occupied);
+    const validStudies = value => Number.isFinite(value?.total);
+    const [statsResult, studiesResult] = await Promise.all([
+      requests.load('/analytics/dashboard', setStats, validStats),
+      requests.load('/exams/counts', setPendingStudies, validStudies),
+    ]);
+    if (requests.current()) setLoadError(!validStats(statsResult) || !validStudies(studiesResult));
   };
 
   const onRefresh = async () => {
@@ -92,7 +88,7 @@ const DashboardScreen = ({ navigation }) => {
           screen: "Estudios",
           color: "#ed8936",
           description: t('dashboard.studiesDesc'),
-          badge: pendingStudies.total,
+          badge: pendingStudies?.total,
         },
         {
           name: t('dashboard.config'),
@@ -125,7 +121,7 @@ const DashboardScreen = ({ navigation }) => {
           screen: "Estudios",
           color: "#ed8936",
           description: t('dashboard.results'),
-          badge: pendingStudies.total,
+          badge: pendingStudies?.total,
         },
       );
     } else if (role === "estudios") {
@@ -135,7 +131,7 @@ const DashboardScreen = ({ navigation }) => {
         screen: "Estudios",
         color: "#ed8936",
         description: t('dashboard.studiesDesc'),
-        badge: pendingStudies.total,
+        badge: pendingStudies?.total,
       });
     }
 
@@ -161,6 +157,8 @@ const DashboardScreen = ({ navigation }) => {
       : "dddd, D MMMM YYYY";
     return moment().format(format);
   };
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView
@@ -189,6 +187,7 @@ const DashboardScreen = ({ navigation }) => {
         </View>
       </LinearGradient>
 
+      <NursingConnectionStatus {...requests.connection} />
       {/* Stats Cards */}
       <View
         style={[
@@ -199,7 +198,7 @@ const DashboardScreen = ({ navigation }) => {
         <View style={styles.statCard}>
           <Ionicons name="people-outline" size={32} color="#667eea" />
           <Text style={styles.statNumber}>
-            {stats.active_patients?.total || 0}
+            {stats?.active_patients?.total ?? '—'}
           </Text>
           <Text style={styles.statLabel}>{t('dashboard.activePatients')}</Text>
         </View>
@@ -207,14 +206,14 @@ const DashboardScreen = ({ navigation }) => {
         <View style={styles.statCard}>
           <Ionicons name="bed-outline" size={32} color="#48bb78" />
           <Text style={styles.statNumber}>
-            {stats.bed_occupancy?.occupied || 0}
+            {stats?.bed_occupancy?.occupied ?? '—'}
           </Text>
           <Text style={styles.statLabel}>{t('dashboard.occupiedBeds')}</Text>
         </View>
 
         <View style={styles.statCard}>
           <Ionicons name="flask-outline" size={32} color="#ed8936" />
-          <Text style={styles.statNumber}>{pendingStudies.total || 0}</Text>
+          <Text style={styles.statNumber}>{pendingStudies?.total ?? '—'}</Text>
           <Text style={styles.statLabel}>{t('dashboard.pendingStudies')}</Text>
         </View>
       </View>
@@ -291,7 +290,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    marginTop: -35,
+    marginTop: 16,
   },
   statsContainerLarge: { paddingHorizontal: 40 },
   statCard: {

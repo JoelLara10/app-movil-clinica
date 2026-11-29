@@ -1,14 +1,13 @@
+import useConfigurationRequests from '../../hooks/useConfigurationRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import ConfigHeader from './ConfigHeader';
 import { configStyles as styles } from './ConfigStyles';
 import configurationService from '../../services/configurationService';
-import CacheService from '../../services/cacheService';
 import { validateService, safeServiceError } from '../../utils/serviceValidation';
 import { useLanguage } from '../../context/LanguageContext';
 
-const CACHE_KEY = 'config_servicios';
-const CACHE_TTL = 5 * 60 * 1000;
 const ITEMS_PER_PAGE = 8;
 
 const emptyForm = { serv_cve: '', serv_desc: '', serv_costo: '', serv_umed: 'SERVICIO', tipo: '1', proveedor: '1', grupo: 'SERVICIOS HOSPITALARIOS', codigo_sat: '', c_cveuni: '', iva: '16', serv_activo: 'SI' };
@@ -24,6 +23,7 @@ const Choice = ({ value, label, current, onPress }) => (
 
 export default function ServiciosConfigScreen({ navigation }) {
   const { t } = useLanguage();
+  const requests = useConfigurationRequests('config:ServiciosConfigScreen');
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState(null);
@@ -52,25 +52,12 @@ export default function ServiciosConfigScreen({ navigation }) {
     ['iva', t('config.serviceIva'), t('config.serviceIvaPlaceholder')],
   ], [t]);
 
-  const load = useCallback(async (forceRefresh = false) => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setMessage('');
-    try {
-      if (!forceRefresh) {
-        const cached = await CacheService.get(CACHE_KEY);
-        if (cached) { setItems(cached); setLoading(false); return; }
-      }
-      const data = await configurationService.services.list();
-      if (!Array.isArray(data)) throw new Error('Invalid service list');
-      const list = data;
-      await CacheService.set(CACHE_KEY, list, CACHE_TTL);
-      setItems(list);
-    } catch (error) {
-      const cached = await CacheService.get(CACHE_KEY);
-      if (cached) { setItems(cached); setMessage(t('config.noConnection')); }
-      else setMessage(safeServiceError(error, t('config.serviceLoadError')));
-    } finally { setLoading(false); }
-  }, [t]);
+    const result = await requests.load('/catalog/services', data => { setItems(data); setLoading(false); }, 'array');
+    if (requests.current()) setLoading(false);
+    return result;
+  }, []);
 
   useEffect(() => { load(); }, [load]);
 
@@ -91,6 +78,7 @@ export default function ServiciosConfigScreen({ navigation }) {
   const reset = () => { setForm(emptyForm); setEditId(null); };
 
   const save = async () => {
+    return requests.run(async () => {
     if (saveLock.current) return;
     const validation = validateService(form);
     if (!validation.ok) { setMessage(validation.error); return; }
@@ -104,21 +92,29 @@ export default function ServiciosConfigScreen({ navigation }) {
       const success = editId === null ? t('config.serviceSaved') : t('config.serviceUpdated');
       reset(); await load(true);
       setMessage((current) => current ? `${success} ${current}` : success);
-    } catch (error) { setMessage(safeServiceError(error, t('config.serviceSaveError'))); }
+    } catch (error) { requests.report(error, setMessage); }
     finally { saveLock.current = false; setSaving(false); }
+
+    });
   };
 
   const remove = (item) => Alert.alert(t('config.serviceDeleteTitle'), `${t('config.serviceDeleteMsg')} ${item.serv_cve}?`, [
     { text: t('config.cancel'), style: 'cancel' },
     { text: t('config.delete'), style: 'destructive', onPress: async () => {
+    return requests.run(async () => {
       try { await configurationService.services.remove(item.id_serv); setMessage(t('config.serviceDeleted')); await load(true); }
-      catch (error) { setMessage(safeServiceError(error, t('config.serviceDeleteError'))); }
-    }},
+      catch (error) { requests.report(error, setMessage); }
+
+    });
+  }},
   ]);
+
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
 
   return (
     <ScrollView style={styles.container} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <ConfigHeader title={t('config.servicesTitle')} navigation={navigation} onRefresh={onRefresh} />
+      <NursingConnectionStatus {...requests.connection} />
       <View style={styles.content}>
         <Text style={styles.sectionTitle}>{editId === null ? t('config.registerService') : t('config.editService')}</Text>
         <View style={styles.card}>

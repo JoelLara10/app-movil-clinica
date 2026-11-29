@@ -1,7 +1,11 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { filterStudies } from '../../utils/studySearch';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
@@ -16,7 +20,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import api from '../../services/api';
-import { getCache, setCache, CacheKeys, invalidateCachePrefix, removeCache } from '../../services/EstudiosCache';
+import { CacheKeys, invalidateCachePrefix, removeCache } from '../../services/EstudiosCache';
 
 const SECTIONS = [
   { id: 'solicitudes_lab', labelKey: 'labRequests', icon: 'flask-outline' },
@@ -49,18 +53,20 @@ const SECTION_CONFIG = {
 };
 
 const PAGE_SIZE = 5;
-const FETCH_ALL_LIMIT = 9999;
+
 
 const EstudiosScreen = ({ navigation, route }) => {
   const { user } = useAuth();
   const { lang, t } = useLanguage();
   const [selectedSection, setSelectedSection] = useState('solicitudes_lab');
   const [allItems, setAllItems] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [counts, setCounts] = useState({ laboratorio: 0, gabinete: 0, total: 0 });
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const requests = useMedicalRequests(`study-list:${user?.username}:${selectedSection}`);
 
   const initialLoadDone = useRef(false);
   const skipFocusRefresh = useRef(false);
@@ -70,7 +76,7 @@ const EstudiosScreen = ({ navigation, route }) => {
     if (initialSection && SECTION_CONFIG[initialSection] && initialSection !== selectedSection) {
       setSelectedSection(initialSection);
     }
-  }, [route?.params?.initialSection, selectedSection]);
+  }, [route?.params?.initialSection]);
 
   const normalizeItem = (item = {}) => ({
     id_examen: item.id_examen ?? item._id ?? '',
@@ -96,77 +102,20 @@ const EstudiosScreen = ({ navigation, route }) => {
       return;
     }
 
-    const cacheKey = CacheKeys.estudiosAll(
-      config.type,
-      config.isPending ? 'pending' : 'completed'
-    );
-
-    try {
-      setLoading(true);
-      setError('');
-
-      let data = null;
-      if (!force) {
-        const cached = await getCache(cacheKey);
-        if (cached) {
-          data = cached;
-          console.log(`📦 Load from cache: ${cacheKey}`);
-        }
-      }
-
-      if (!data) {
-        console.log(`🌐 Loading from API for ${selectedSection}...`);
-        const response = await api.get(`/exams${config.endpoint}`, {
-          params: {
-            type: config.type,
-            page: 1,
-            limit: FETCH_ALL_LIMIT,
-          },
-        });
-        data = Array.isArray(response.data) ? response.data : [];
-        await setCache(cacheKey, data);
-        console.log(`💾 Saved to cache: ${cacheKey} (${data.length} records)`);
-      }
-
-      let normalized = data.map(normalizeItem);
-      normalized.sort((a, b) => {
-        const dateA = a.fecha ? new Date(a.fecha).getTime() : 0;
-        const dateB = b.fecha ? new Date(b.fecha).getTime() : 0;
-        return dateB - dateA;
-      });
-
-      setAllItems(normalized);
-      setCurrentPage(1);
-    } catch (err) {
-      const errorMsg = err.response?.data?.error || t('studies.loadError');
-      setError(errorMsg);
-      setAllItems([]);
-    } finally {
+    setLoading(true);
+    setError('');
+    await requests.load(`/exams${config.endpoint}?type=${config.type}&all=true`, data => {
+      setAllItems(data.map(normalizeItem));
       setLoading(false);
-    }
-  }, [selectedSection, t]);
+      if (!force) setCurrentPage(1);
+    });
+    if (requests.current()) setLoading(false);
+  }, [selectedSection, t, user?.username]);
 
-  const loadCounts = useCallback(async (force = false) => {
-    try {
-      if (!force) {
-        const cached = await getCache(CacheKeys.counts);
-        if (cached) {
-          setCounts(cached);
-          return;
-        }
-      }
-      const response = await api.get('/exams/counts');
-      const counts = {
-        laboratorio: response.data?.laboratorio ?? 0,
-        gabinete: response.data?.gabinete ?? 0,
-        total: response.data?.total ?? 0,
-      };
-      setCounts(counts);
-      await setCache(CacheKeys.counts, counts);
-    } catch (error) {
-      console.error('Error loading counts:', error);
-    }
-  }, []);
+  const loadCounts = useCallback(async () => {
+    await requests.load('/exams/counts', setCounts, value =>
+      value && ['laboratorio', 'gabinete', 'total'].every(key => Number.isFinite(value[key])));
+  }, [selectedSection, user?.username]);
 
   useEffect(() => {
     skipFocusRefresh.current = false;
@@ -249,10 +198,11 @@ const EstudiosScreen = ({ navigation, route }) => {
   const getPaginatedItems = () => {
     const start = (currentPage - 1) * PAGE_SIZE;
     const end = start + PAGE_SIZE;
-    return allItems.slice(start, end);
+    return filteredItems.slice(start, end);
   };
 
-  const totalPages = Math.ceil(allItems.length / PAGE_SIZE);
+  const filteredItems = filterStudies(allItems, searchTerm);
+  const totalPages = Math.ceil(filteredItems.length / PAGE_SIZE);
 
   const renderItem = ({ item }) => {
     const isPending = selectedSection.startsWith('solicitudes');
@@ -331,10 +281,10 @@ const EstudiosScreen = ({ navigation, route }) => {
       <View style={styles.emptyState}>
         <Ionicons name={isPending ? "document-text-outline" : "checkbox-outline"} size={64} color="#cbd5e0" />
         <Text style={styles.emptyText}>
-          {isPending ? t('studies.noPendingRequests') : t('studies.noResults')}
+          {searchTerm.trim() ? t('studies.noSearchResults') : isPending ? t('studies.noPendingRequests') : t('studies.noResults')}
         </Text>
         <Text style={styles.emptySubtext}>
-          {isPending ? t('studies.allRequestsCompleted') : t('studies.noResultsUploaded')}
+          {searchTerm.trim() ? t('studies.tryAnotherSearch') : isPending ? t('studies.allRequestsCompleted') : t('studies.noResultsUploaded')}
         </Text>
       </View>
     );
@@ -356,6 +306,7 @@ const EstudiosScreen = ({ navigation, route }) => {
           <Ionicons name="refresh-outline" size={24} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+      <NursingConnectionStatus {...requests.connection} />
 
       <View style={styles.welcomeCard}>
         <View>
@@ -399,6 +350,16 @@ const EstudiosScreen = ({ navigation, route }) => {
       </View>
 
       <View style={styles.listArea}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#cbd5e0', borderRadius: 12, backgroundColor: '#fff' }}>
+          <Ionicons name="search-outline" size={20} color="#667eea" />
+          <TextInput style={{ flex: 1, color: '#2d3748', minHeight: 36 }} value={searchTerm}
+            placeholder={t('studies.searchStudies')} accessibilityLabel={t('studies.searchStudies')}
+            autoCapitalize="none" autoCorrect={false}
+            onChangeText={value => { setSearchTerm(value); setCurrentPage(1); }} />
+          {!!searchTerm && <TouchableOpacity accessibilityLabel={t('studies.clearSearch')} onPress={() => { setSearchTerm(''); setCurrentPage(1); }}>
+            <Ionicons name="close-circle-outline" size={24} color="#667eea" />
+          </TouchableOpacity>}
+        </View>
         {error ? (
           <View style={styles.emptyState}>
             <Ionicons name="alert-circle-outline" size={64} color="#e53e3e" />

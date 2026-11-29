@@ -1,4 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import useMedicalRequests from '../hooks/useMedicalRequests';
+import ConnectionStatus from './NursingConnectionStatus';
+import { adminErrorMessage } from '../services/adminFeedback';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,12 +17,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import api from '../services/api';
-import { getCache, setCache, CacheKeys, invalidateCachePrefix, removeCache } from '../services/EstudiosCache';
+import { CacheKeys, invalidateCachePrefix, removeCache } from '../services/EstudiosCache';
 import { useLanguage } from '../context/LanguageContext';
 
-export default function EditResultForm({ navigation, route }) {
+export default function EditResultForm(props) {
+  return <StudyForm key={`${props.route?.params?.id_examen}:${props.route?.params?.tipo}`} {...props} />;
+}
+function StudyForm({ navigation, route }) {
   const { t } = useLanguage();
-  const { id_examen, tipo } = route.params;
+  const { id_examen, tipo = 'LABORATORIO' } = route.params || {};
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [info, setInfo] = useState({ paciente: '', habitacion: '', archivos: [], observaciones: '' });
@@ -30,36 +36,17 @@ export default function EditResultForm({ navigation, route }) {
   // ============================================================
   //  LOAD INFO WITH CACHE
   // ============================================================
-  useEffect(() => {
-    const loadInfo = async () => {
-      try {
-        setLoading(true);
-        const cacheKey = CacheKeys.examenEditInfo(id_examen, tipo);
-        let data = await getCache(cacheKey);
-        if (!data) {
-          const response = await api.get(`/exams/${id_examen}/edit-info?type=${tipo}`);
-          data = response.data;
-          await setCache(cacheKey, data);
-        }
-        setInfo({
-          paciente: data.paciente || '',
-          habitacion: data.habitacion || '',
-          archivos: data.archivos || [],
-          observaciones: data.observaciones || '',
-        });
-        const eliminarState = {};
-        (data.archivos || []).forEach(nombre => { eliminarState[nombre] = false; });
-        setArchivosAEliminar(eliminarState);
-        setError('');
-      } catch (err) {
-        console.error('Error loading info:', err);
-        setError(t('studies.couldNotLoadInfo'));
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadInfo();
-  }, [id_examen, tipo, t]);
+  const requests = useMedicalRequests(`studies:${id_examen}:${tipo}`);
+  const initialized = useRef(false);
+  const dirty = useRef(false);
+  const reload = async () => {
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) {
+      setError(t('studies.missingExamId')); setLoading(false); return;
+    }
+    await requests.load(`/exams/${id_examen}/edit-info?type=${tipo}`, data => { setLoading(false); if (!initialized.current) { setInfo({ paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [], observaciones: data.observaciones || '' }); setArchivosAEliminar({}); initialized.current = true; } else { setInfo(previous => ({ ...previous, observaciones: dirty.current ? previous.observaciones : data.observaciones || '', paciente: data.paciente || '', habitacion: data.habitacion || '', archivos: data.archivos || [] })); } }, value => value && typeof value.paciente === 'string' && Array.isArray(value.archivos));
+    if (requests.current()) setLoading(false);
+  };
+  useEffect(() => { reload(); }, [id_examen, tipo]);
 
   // ============================================================
   //  FILE SELECTION
@@ -106,7 +93,6 @@ export default function EditResultForm({ navigation, route }) {
         return [...prev, ...newFiles];
       });
     } catch (err) {
-      console.error('Error selecting files:', err);
       Alert.alert(t('studies.error'), t('studies.selectFilesError'));
     }
   };
@@ -126,6 +112,9 @@ export default function EditResultForm({ navigation, route }) {
   //  SUBMIT WITH CACHE INVALIDATION
   // ============================================================
   const handleSubmit = async () => {
+    if (requests.sending.current) return;
+    if (!/^[1-9]\d{0,14}$/.test(String(id_examen)) || !['LABORATORIO', 'GABINETE'].includes(tipo)) return;
+    if (!requests.current() || requests.connection.status === 'error') return;
     const archivosExistentes = info.archivos.filter(nombre => !archivosAEliminar[nombre]);
     if (archivosExistentes.length === 0 && nuevosArchivos.length === 0) {
       Alert.alert(t('studies.error'), t('studies.keepOneFile'));
@@ -140,6 +129,12 @@ export default function EditResultForm({ navigation, route }) {
       }
     }
 
+    const message = nuevosArchivos.length > 10 ? 'Selecciona como máximo 10 archivos.'
+      : info.observaciones.length > 2000 ? 'Las observaciones deben tener como máximo 2000 caracteres.'
+      : nuevosArchivos.some(file => !/\.(pdf|png|jpe?g)$/i.test(file.name) || !file.size || file.size > 25 * 1024 * 1024)
+        ? 'Selecciona archivos PDF, PNG o JPEG con datos y de hasta 25 MB.' : '';
+    if (message) { Alert.alert(t('studies.error'), message); return; }
+    requests.sending.current = true;
     setSubmitting(true);
 
     try {
@@ -175,20 +170,17 @@ export default function EditResultForm({ navigation, route }) {
       await removeCache(CacheKeys.examenInfo(id_examen));
       await removeCache(CacheKeys.examenEditInfo(id_examen, tipo));
 
+      if (!requests.current()) return;
       Alert.alert(t('studies.success'), t('studies.changesSaved'), [
         { text: 'OK', onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
-      console.error('Error updating:', err);
       let msg = t('studies.updateError');
-      if (err.response?.data?.error) {
-        msg = err.response.data.error;
-      } else if (err.message) {
-        msg = err.message;
-      }
+      msg = adminErrorMessage(err, msg);
       Alert.alert(t('studies.error'), msg);
     } finally {
-      setSubmitting(false);
+      requests.sending.current = false;
+      if (requests.current()) setSubmitting(false);
     }
   };
 
@@ -216,6 +208,8 @@ export default function EditResultForm({ navigation, route }) {
     );
   }
 
+  if (requests.connection.denied) return <ConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       <LinearGradient colors={['#667eea', '#764ba2']} style={styles.header}>
@@ -225,10 +219,11 @@ export default function EditResultForm({ navigation, route }) {
         <Text style={styles.headerTitle}>
           <Ionicons name="create-outline" size={20} color="#fff" /> {t('studies.editResults')}
         </Text>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeButton}>
-          <Ionicons name="close-outline" size={24} color="#fff" />
+        <TouchableOpacity onPress={reload} accessibilityLabel="Recargar" style={styles.backButton}>
+          <Ionicons name="refresh" size={24} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+      <ConnectionStatus {...requests.connection} />
 
       {/* Patient Summary Card */}
       <View style={styles.summaryCard}>
@@ -312,7 +307,7 @@ export default function EditResultForm({ navigation, route }) {
           placeholder={t('studies.observationsPlaceholder')}
           placeholderTextColor="#a0aec0"
           value={info.observaciones}
-          onChangeText={(text) => setInfo({ ...info, observaciones: text })}
+          onChangeText={(text) => { dirty.current = true; setInfo({ ...info, observaciones: text }); }}
         />
       </View>
 

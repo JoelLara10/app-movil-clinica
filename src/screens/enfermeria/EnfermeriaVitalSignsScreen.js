@@ -1,5 +1,9 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { adminErrorMessage } from '../../services/adminFeedback';
+import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaVitalSignsScreen.js
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -15,31 +19,22 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useLanguage } from "../../context/LanguageContext";
 import api from "../../services/api";
-import CacheService from "../../services/cacheService";
 import Pagination from "../../components/Pagination";
 import moment from "moment";
 
-const CACHE_KEY_PREFIX = "enfermeria_vital_signs_";
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
-  const { id_atencion, Id_exp } = route.params || {};
+  const { id_atencion, Id_exp } = route?.params || {};
   const { t, lang } = useLanguage();
 
-  // ==================== DEBUG ====================
-  useEffect(() => {
-    console.log("🔍 EnfermeriaVitalSignsScreen - Params recibidos:", {
-      id_atencion,
-      Id_exp,
-      fullParams: route.params,
-    });
-  }, [id_atencion, Id_exp]);
-  // ===============================================
-
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
+  const currentAttention = useRef(id_atencion);
+  currentAttention.current = id_atencion;
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [formData, setFormData] = useState({
     ta: "",
@@ -53,86 +48,53 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
 
   // Cargar historial
   useEffect(() => {
-    loadVitalSignsHistory();
-  }, []);
+    setHistory([]);
+    setFormData({ ta: '', fc: '', fr: '', temp: '', spo2: '', peso: '', talla: '' });
+    loadVitalSignsHistory(true);
+  }, [id_atencion, Id_exp]);
 
-  const loadVitalSignsHistory = async (forceRefresh = false) => {
-    try {
-      setLoadingHistory(true);
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          console.log('📦 Signos vitales (enfermería) cargados desde caché');
-          setHistory(cachedData);
-          if (forceRefresh) setCurrentHistoryPage(1);
-          setLoadingHistory(false);
-          return;
-        }
-      }
-
-      console.log('🌐 Cargando signos vitales (enfermería) desde API...');
-      const response = await api.get(`/appointments/${id_atencion}/vital-signs`);
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      setHistory(response.data || []);
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      console.error("Error loading vital signs history:", error);
-      const cachedData = await CacheService.get(`${CACHE_KEY_PREFIX}${id_atencion}`);
-      if (cachedData) {
-        console.log('📦 Signos vitales (enfermería) cargados desde caché (fallback)');
-        setHistory(cachedData);
-      }
-    } finally {
+  const loadVitalSignsHistory = async () => {
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/vital-signs`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const handleChange = (field, value) => {
     setFormData({ ...formData, [field]: value });
   };
 
-  const parseNumericValue = (value) => {
-    if (!value || value === "") return null;
-    const parsed = parseFloat(value);
-    return isNaN(parsed) ? null : parsed;
-  };
-
   const handleSubmit = async () => {
-    const hasData = Object.values(formData).some((value) => value !== "");
-    if (!hasData) {
-      Alert.alert(t('common.warning'), t('common.enterAtLeastOneVital'));
-      return;
-    }
+    if (sending.current) return;
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    const checked = validateNursingInput('vitals', formData);
+    if (contextError || checked.error) { Alert.alert(t('common.warning'), contextError || checked.error); return; }
 
-    const dataToSend = {
-      ta: formData.ta || "",
-      fc: parseNumericValue(formData.fc),
-      fr: parseNumericValue(formData.fr),
-      temp: parseNumericValue(formData.temp),
-      spo2: parseNumericValue(formData.spo2),
-      peso: parseNumericValue(formData.peso),
-      talla: parseNumericValue(formData.talla),
-    };
+    const dataToSend = checked.data;
 
-    Object.keys(dataToSend).forEach((key) => {
-      if (dataToSend[key] === null) delete dataToSend[key];
-    });
-
-
+    sending.current = true;
     setLoading(true);
     try {
       const response = await api.post(`/appointments/${id_atencion}/vital-signs`, dataToSend);
+      if (currentAttention.current !== id_atencion) return;
       if (response.data) {
         Alert.alert(t('common.success'), t('enfermeria.saveVitals'));
         setFormData({ ta: "", fc: "", fr: "", temp: "", spo2: "", peso: "", talla: "" });
         await loadVitalSignsHistory(true);
       }
     } catch (error) {
-      console.error("Error saving vital signs:", error);
-      Alert.alert(t('common.error'), error.response?.data?.error || t('common.couldNotSaveData'));
+      if (currentAttention.current !== id_atencion) return;
+      Alert.alert(t('common.error'), adminErrorMessage(error));
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -214,6 +176,8 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
     );
   }
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
@@ -233,6 +197,8 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
         </TouchableOpacity>
       </LinearGradient>
 
+
+
       {/* Información del paciente - SOLO EXP */}
       <View style={styles.patientInfoCard}>
         <View style={styles.patientInfoContent}>
@@ -251,6 +217,8 @@ const EnfermeriaVitalSignsScreen = ({ navigation, route }) => {
       </View>
 
       {/* Formulario principal */}
+      <NursingConnectionStatus {...requests.connection} />
+
       <View style={styles.mainCard}>
         <LinearGradient
           colors={["#f56565", "#ed8936"]}

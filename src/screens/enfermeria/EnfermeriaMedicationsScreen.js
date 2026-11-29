@@ -1,5 +1,8 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
+import { nursingContextError, validateNursingInput } from '../../utils/nursingValidation';
 // src/screens/enfermeria/EnfermeriaMedicationsScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,7 +17,6 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
-import CacheService from '../../services/cacheService';
 import Pagination from '../../components/Pagination';
 import moment from 'moment';
 import { useLanguage } from '../../context/LanguageContext';
@@ -23,17 +25,19 @@ const {
   validateMedicationAdministration,
 } = require('../../utils/clinicalSecurity');
 
-const CACHE_KEY_PREFIX = 'enfermeria_medications_';
-const CACHE_TTL = 2 * 60 * 1000; // 2 minutos
 const HISTORY_ITEMS_PER_PAGE = 5;
 
 const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
   const { t, lang } = useLanguage();
-  const { id_atencion, Id_exp } = route.params;
+  const { id_atencion, Id_exp } = route?.params || {};
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
+  const currentAttention = useRef(id_atencion);
+  currentAttention.current = id_atencion;
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const requests = useMedicalRequests(`nursing:${id_atencion}:${Id_exp}`);
   const [currentHistoryPage, setCurrentHistoryPage] = useState(1);
   const [medications, setMedications] = useState([
     { id: 0, nombre: '', dosis: '', frecuencia: '', via: '', fecha_aplicacion: '' }
@@ -41,51 +45,28 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
 
   // Cargar historial de medicamentos
   useEffect(() => {
-    loadMedicationsHistory();
-  }, []);
+    setHistory([]);
+    setMedications([{ id: 0, nombre: '', dosis: '', frecuencia: '', via: '', fecha_aplicacion: '' }]);
+    loadMedicationsHistory(true);
+  }, [id_atencion, Id_exp]);
 
-  const loadMedicationsHistory = async (forceRefresh = false) => {
-    try {
-      setLoadingHistory(true);
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-
-      // Intentar obtener de caché primero (si no es forceRefresh)
-      if (!forceRefresh) {
-        const cachedData = await CacheService.get(cacheKey);
-        if (cachedData) {
-          console.log('📦 Historial de medicamentos cargado desde caché');
-          setHistory(cachedData);
-          setLoadingHistory(false);
-          return;
-        }
-      }
-
-      // Si no hay caché o es forceRefresh, cargar desde API
-      console.log('🌐 Cargando historial de medicamentos desde API...');
-      const response = await api.get(`/appointments/${id_atencion}/medications`);
-      
-      // Guardar en caché
-      await CacheService.set(cacheKey, response.data, CACHE_TTL);
-      
-      setHistory(response.data || []);
-      if (forceRefresh) setCurrentHistoryPage(1);
-    } catch (error) {
-      console.error('Error loading medications history:', error);
-      
-      // Si falla la API, intentar cargar desde caché
-      const cacheKey = `${CACHE_KEY_PREFIX}${id_atencion}`;
-      const cachedData = await CacheService.get(cacheKey);
-      if (cachedData) {
-        console.log('📦 Historial de medicamentos cargado desde caché (fallback)');
-        setHistory(cachedData);
-      }
-    } finally {
+  const loadMedicationsHistory = async () => {
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    if (contextError) { requests.fail(contextError); setLoadingHistory(false); return null; }
+    setLoadingHistory(true);
+    const url = `/appointments/${id_atencion}/medications`;
+    const records = await requests.load(url, data => {
+      setHistory(data); setLoadingHistory(false);
+    });
+    if (requests.current()) {
       setLoadingHistory(false);
+
     }
+    return records;
   };
 
   const addMedication = () => {
-    const newId = medications.length;
+    const newId = Math.max(...medications.map(med => med.id)) + 1;
     setMedications([
       ...medications,
       { id: newId, nombre: '', dosis: '', frecuencia: '', via: '', fecha_aplicacion: '' }
@@ -107,6 +88,11 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
   };
 
   const handleSubmit = async () => {
+    if (sending.current) return;
+    const contextError = nursingContextError(id_atencion, Id_exp);
+    const checked = validateNursingInput('medications', medications);
+    if (contextError || checked.error) { Alert.alert(t('common.warning'), contextError || checked.error); return; }
+
     // SEGURIDAD (Jaime): exige trazabilidad completa de cada administración
     // y bloquea fechas, límites o identificadores clínicos inválidos.
     const validation = validateMedicationAdministration({
@@ -119,11 +105,13 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
       return;
     }
 
+    sending.current = true;
     setLoading(true);
     try {
       const response = await api.post(`/appointments/${id_atencion}/medications`, {
         medicamentos: validation.data,
       });
+      if (currentAttention.current !== id_atencion) return;
       if (response.data) {
         Alert.alert(t('common.success'), t('enfermeria.administrationRecord'));
         // Limpiar formulario
@@ -134,13 +122,14 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
         await loadMedicationsHistory(true);
       }
     } catch (error) {
+      if (currentAttention.current !== id_atencion) return;
       // SEGURIDAD (Jaime): no expone trazas ni mensajes internos de la API.
-      console.error('Error saving medication administration request');
       Alert.alert(
         t('common.error'),
         getSafeClinicalError(error, t('enfermeria.couldNotLoad')),
       );
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -162,7 +151,7 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
           </Text>
         </View>
       </View>
-      
+
       <View style={styles.historyContent}>
         {item.medicamentos && item.medicamentos.map((med, idx) => (
           <View key={idx} style={styles.historyMedication}>
@@ -215,6 +204,8 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
     }
   }, [currentHistoryPage, totalHistoryPages]);
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView style={styles.container}>
       {/* Header */}
@@ -233,6 +224,8 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
           <Ionicons name="refresh-outline" size={22} color="#fff" />
         </TouchableOpacity>
       </LinearGradient>
+
+
 
       {/* Información del paciente */}
       <View style={styles.patientInfoCard}>
@@ -257,9 +250,11 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
       </View>
 
       {/* Tarjeta principal - Nueva administración */}
+      <NursingConnectionStatus {...requests.connection} />
+
       <View style={styles.mainCard}>
-        <LinearGradient 
-          colors={['#48bb78', '#38a169']} 
+        <LinearGradient
+          colors={['#48bb78', '#38a169']}
           style={styles.cardHeader}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
@@ -387,13 +382,13 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
 
       {/* Historial de Administraciones */}
       <View style={styles.historyCard}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.historyHeaderGradient}
           onPress={() => setShowHistory(!showHistory)}
           activeOpacity={0.8}
         >
-          <LinearGradient 
-            colors={['#48bb78', '#38a169']} 
+          <LinearGradient
+            colors={['#48bb78', '#38a169']}
             style={styles.historyHeaderInner}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -404,10 +399,10 @@ const EnfermeriaMedicationsScreen = ({ navigation, route }) => {
               <View style={styles.historyCount}>
                 <Text style={styles.historyCountText}>{history.length} {t('common.records')}</Text>
               </View>
-              <Ionicons 
-                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"} 
-                size={20} 
-                color="#fff" 
+              <Ionicons
+                name={showHistory ? "chevron-up-outline" : "chevron-down-outline"}
+                size={20}
+                color="#fff"
               />
             </View>
           </LinearGradient>

@@ -97,6 +97,7 @@ const es = {
     monitoring: 'Monitoreo de pacientes',
     monitoringDesc: 'Lecturas del ESP32 y alertas de posibles caídas',
     greeting: 'Hola',
+    loadError: "No se pudieron actualizar todos los indicadores. Revisa tu conexión y vuelve a intentar; los valores disponibles corresponden a la última consulta correcta.",
     activePatients: 'Pacientes Activos',
     occupiedBeds: 'Camas Ocupadas',
     pendingStudies: 'Estudios Pendientes',
@@ -182,6 +183,7 @@ const es = {
   },
 
   administrative: {
+    patientManagementDesc: 'Registro, expedientes y cuentas',
     title: 'Administrativo',
     modules: 'Modulos Administrativos',
     openModule: 'Abrir modulo',
@@ -301,6 +303,10 @@ const es = {
 
   // Config module
   config: {
+    automationInvalid: "Revisa el intervalo (5 a 525600 minutos), la retención (1 a 50) y las colecciones seleccionadas.",
+    invalidDiagnostic: "Escribe un código de hasta 20 caracteres y un diagnóstico de hasta 250 caracteres.",
+    userCredentialLength: "La contraseña no puede superar 72 bytes.",
+
     // ConfigScreen
     systemConfig: 'Configuración del Sistema',
     systemConfigDesc: 'Administra módulos, catálogos, usuarios, respaldos y parámetros del sistema OftalCore.',
@@ -570,6 +576,8 @@ const es = {
 
   // Common
   studies: {
+    noSearchResults: 'No se encontraron estudios', tryAnotherSearch: 'Prueba con otro nombre, estudio o folio.',
+    searchStudies: 'Buscar paciente, estudio o folio', clearSearch: 'Limpiar búsqueda',
     module: 'Módulo de Estudios', management: 'Gestión de estudios',
     labRequests: 'Solicitudes de laboratorio', imagingRequests: 'Solicitudes de gabinete',
     labResults: 'Resultados de laboratorio', imagingResults: 'Resultados de gabinete',
@@ -615,6 +623,7 @@ const es = {
     fileAvailable: '{{count}} archivo disponible', filesAvailable: '{{count}} archivos disponibles'
   },
   common: {
+    cachedDataRefreshing: 'Se muestra una copia temporal mientras se actualizan los datos.',
     loading: 'Cargando...',
     error: 'Error',
     cancel: 'Cancelar',
