@@ -92,7 +92,7 @@ export default function UsuariosConfigScreen({ navigation }) {
     const passwordBytes = Array.from(form.password).reduce((total, char) => {
       const code = char.codePointAt(0); return total + (code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4);
     }, 0);
-    if (passwordBytes > 72) return Alert.alert(t('config.error'), t('config.userPasswordLength'));
+    if (passwordBytes > 72) return Alert.alert(t('config.error'), t('config.userCredentialLength'));
     try {
       if (editingUser) {
         const id = editingUser.id || editingUser._id;
