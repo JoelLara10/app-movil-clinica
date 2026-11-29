@@ -1,3 +1,5 @@
+import useMedicalRequests from '../../hooks/useMedicalRequests';
+import NursingConnectionStatus from '../../components/NursingConnectionStatus';
 import React, { useState, useEffect, useCallback } from "react";
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -15,7 +17,6 @@ import { useAuth } from "../../context/AuthContext";
 import { useLanguage } from "../../context/LanguageContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import api from "../../services/api";
 import moment from "moment";
 import "moment/locale/es";
 import "moment/locale/en-gb";
@@ -28,8 +29,9 @@ const DashboardScreen = ({ navigation }) => {
 
   const [stats, setStats] = useState(null);
   const [pendingStudies, setPendingStudies] = useState(null);
-  const [loadError, setLoadError] = useState(false);
+  const [, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const requests = useMedicalRequests(`dashboard:${user?.id}`);
 
   useEffect(() => {
     moment.locale(lang === 'es' ? 'es' : 'en-gb');
@@ -38,17 +40,13 @@ const DashboardScreen = ({ navigation }) => {
   useFocusEffect(useCallback(() => { loadDashboardData(); }, []));
 
   const loadDashboardData = async () => {
-    const [statsResult, studiesResult] = await Promise.allSettled([
-      api.get('/analytics/dashboard'), api.get('/exams/counts'),
+    const validStats = value => Number.isFinite(value?.active_patients?.total) && Number.isFinite(value?.bed_occupancy?.occupied);
+    const validStudies = value => Number.isFinite(value?.total);
+    const [statsResult, studiesResult] = await Promise.all([
+      requests.load('/analytics/dashboard', setStats, validStats),
+      requests.load('/exams/counts', setPendingStudies, validStudies),
     ]);
-    const validStats = statsResult.status === 'fulfilled' &&
-      Number.isFinite(statsResult.value.data?.active_patients?.total) &&
-      Number.isFinite(statsResult.value.data?.bed_occupancy?.occupied);
-    const validStudies = studiesResult.status === 'fulfilled' &&
-      Number.isFinite(studiesResult.value.data?.total);
-    if (validStats) setStats(statsResult.value.data);
-    if (validStudies) setPendingStudies(studiesResult.value.data);
-    setLoadError(!validStats || !validStudies);
+    if (requests.current()) setLoadError(!validStats(statsResult) || !validStudies(studiesResult));
   };
 
   const onRefresh = async () => {
@@ -160,6 +158,8 @@ const DashboardScreen = ({ navigation }) => {
     return moment().format(format);
   };
 
+  if (requests.connection.denied) return <NursingConnectionStatus {...requests.connection} />;
+
   return (
     <ScrollView
       style={styles.scrollView}
@@ -187,7 +187,7 @@ const DashboardScreen = ({ navigation }) => {
         </View>
       </LinearGradient>
 
-      {loadError && <Text accessibilityRole="alert" style={{ margin: 16, color: '#9b1c1c' }}>{t('dashboard.loadError')}</Text>}
+      <NursingConnectionStatus {...requests.connection} />
       {/* Stats Cards */}
       <View
         style={[
