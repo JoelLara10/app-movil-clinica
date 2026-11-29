@@ -33,6 +33,8 @@ function dashboard(api, previous = []) {
     'expo-linear-gradient': { LinearGradient: 'Gradient' },
     '@expo/vector-icons': { Ionicons: 'Icon' },
     '../../services/api': { __esModule: true, default: api },
+    '../../components/NursingConnectionStatus': { __esModule: true, default: 'ConnectionStatus' },
+    '../../hooks/useMedicalRequests': { __esModule: true, default: () => ({connection: {status:'remote'}, current:()=>true, load: async (url, apply, valid) => { try { const {data}=await api.get(url); if (!valid(data)) return null; apply(data); return data; } catch { return null; } } }) },
     moment: { __esModule: true, default: moment },
     'moment/locale/es': {}, 'moment/locale/en-gb': {},
   };
